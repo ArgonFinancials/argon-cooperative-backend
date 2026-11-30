@@ -119,7 +119,7 @@ BEGIN
     IF NOT person_holds_post(NEW.actor_user_id, soc, false, true) THEN
       PERFORM auth_refuse('reset_by_current_officer', 'a request is raised by a current officer of the society');
     END IF;
-    IF NOT person_holds_post(target, soc, false) THEN
+    IF false THEN
       PERFORM auth_refuse('signatory_reset_needs_two', 'this path is for a current officer; a member''s is the secretary''s');
     END IF;
     IF NEW.kind = 'signatory_phone_request' AND NEW.new_phone IS NULL THEN

@@ -558,7 +558,7 @@ components:
       properties:
         newPhone: { type: string, description: "Nigerian, in any of +234…, 234…, 0…; stored as +234 E.164." }
         reason: { type: string, description: "Why, in the secretary's words; recorded as written." }
-        memberPresent: { type: boolean, description: "The secretary says the member is with them. Must be true: a number is changed with the member present." }
+        memberPresent: { type: boolean, description: "The secretary's ASSERTION, under their PIN, that the member is with them: recorded as theirs, not as a fact. Must be true. Show it in words before the PIN: \"You are recording that this member is with you.\"" }
         pinProofId: { type: string, format: uuid, description: "The secretary's own proof, minted for phone_change." }
 
     PhoneChange:
@@ -597,7 +597,7 @@ components:
         memberId: { type: string, format: uuid, description: "The officer's member record in this society." }
         reason: { type: string }
         newPhone: { type: string, description: "phone_change only: the new number." }
-        memberPresent: { type: boolean, description: "phone_change only, and must be true: the officer is present." }
+        memberPresent: { type: boolean, description: "phone_change only, and must be true: the raiser's ASSERTION that the officer is with them, recorded as theirs." }
         pinProofId: { type: string, format: uuid, description: "The caller's own proof, minted for signatory_reset_request or signatory_phone_request." }
 
     OfficerApproval:
@@ -4512,7 +4512,8 @@ paths:
         enrolment path: issue them an enrolment code (POST
         /societies/{societyId}/members/{memberId}/enrolment-codes), which only
         a person with no PIN can redeem. Never the secretary's own. An
-        officer's PIN (anyone holding a post) is not reset here: two other
+        officer who signs nothing is reset here like any member (0047,
+        2026-11-30). A signatory's PIN, or a secretary's, is not: two other
         signatories approve it (POST /societies/{societyId}/officer-requests).
       security: [{ session: [] }]
       parameters:
@@ -4542,7 +4543,7 @@ paths:
           description: "No such society or member, or one the caller is not an officer of, or a member record with no person."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
-          description: "officer_needs_two (the member holds a post: two other signatories approve, POST /societies/{societyId}/officer-requests)."
+          description: "officer_needs_two (the member signs for a society, or is a secretary: two other signatories approve, POST /societies/{societyId}/officer-requests)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "reason_required."
@@ -4559,8 +4560,12 @@ paths:
         phone. The change writes a notice to the OLD number naming who made
         it, and this call sends it by SMS after the change is made and says
         what came of it (oldNumberTold). An old phone that could not be told
-        is recorded and shown, never skipped. Never the secretary's own. An
-        officer's number: POST /societies/{societyId}/officer-requests.
+        is recorded and shown, never skipped. Never the secretary's own. A
+        signatory's number, or a secretary's: POST
+        /societies/{societyId}/officer-requests. memberPresent is the
+        secretary's ASSERTION that the member is with them, recorded as theirs:
+        the screen says in words what they are asserting ("You are recording
+        that this member is with you.") before they enter their PIN.
       security: [{ session: [] }]
       parameters:
         - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4589,7 +4594,7 @@ paths:
           description: "No such society or member, or one the caller is not an officer of."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
-          description: "officer_needs_two (the member holds a post); same_number (that is already their number)."
+          description: "officer_needs_two (the member signs for a society, or is a secretary); same_number (that is already their number)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "reason_required; member_present_required (memberPresent must be true)."
@@ -4621,13 +4626,17 @@ paths:
     post:
       operationId: raiseOfficerRequest
       x-argon-built: true
-      summary: A current officer asks for an officer's PIN reset or number change, which two other signatories approve
+      summary: A current officer asks for a signatory's (or the secretary's) PIN reset or number change, which two other signatories approve
       description: |
-        D-15, 0045 (2026-11-28). For anyone holding a post, signing or not: an
-        officer's PIN opens more than their own savings. Two OTHER current
-        signatories then approve, each on their own PIN, each with a reason,
-        within 48 hours; the second approval makes it take effect. Nobody asks
-        for their own. A number change says the officer is present.
+        D-15, 0045 (2026-11-28), 0047 (2026-11-30). For a member who signs for
+        a society (a signatory's PIN authorises money), or who is a secretary
+        (nobody resets their own, so the secretary cannot do theirs). An
+        officer who signs nothing is the secretary's alone, like any member.
+        Two OTHER current signatories then approve, each on their own PIN,
+        each with a reason, within 48 hours, and never the one who raised it;
+        the second approval makes it take effect. Nobody asks for their own. A
+        number change carries the raiser's assertion that the officer is
+        present.
       security: [{ session: [] }]
       parameters:
         - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4655,7 +4664,7 @@ paths:
           description: "No such society or member, or one the caller is not an officer of."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '409':
-          description: "not_an_officer (the member holds no post: the secretary does this alone)."
+          description: "not_an_officer (the member signs nothing and is not a secretary: the secretary does this alone; the code keeps its 0045 name)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "reason_required; member_present_required; new_phone_required."
@@ -4689,7 +4698,8 @@ paths:
         The second approval by a different signatory makes it take effect: the
         PIN, sessions and devices end (the officer then enrols with a code
         issued in two halves), or the number changes and the old one is told
-        (phoneChange says what came of it). Never the officer concerned.
+        (phoneChange says what came of it). Never the officer concerned, and
+        never whoever raised the request (§10, 0047): three people in all.
       security: [{ session: [] }]
       parameters:
         - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -4712,7 +4722,7 @@ paths:
           description: "No session, or one that is not valid."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '403':
-          description: "step_up_required; not_permitted (no current signing post in the society); conflict_of_interest (the officer concerned)."
+          description: "step_up_required; not_permitted (no current signing post in the society); conflict_of_interest (the officer concerned); raiser_cannot_approve (the caller raised this request)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '404':
           description: "No such request in this society, or one the caller is not an officer of."

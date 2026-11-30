@@ -3,8 +3,9 @@
 // ACCEPTANCE TESTS — A FORGOTTEN PIN AND A CHANGED PHONE OVER HTTP (0045,
 // 2026-11-28, the reviewer's decisions), and the banks as VFD lists them
 // (0046). The secretary resets an ordinary member's PIN and changes their
-// number, the member present; an officer's goes through two other
-// signatories; every changed number's OLD phone is told who did it, and what
+// number, the member present, and those of an officer who signs nothing
+// (0047); a signatory's goes through two other signatories, never the raiser
+// (0047); every changed number's OLD phone is told who did it, and what
 // came of telling it is said and kept; the banks are VFD's newest list, never
 // VFD's own bank.
 package tier1
@@ -153,25 +154,25 @@ func TestApiResets01_TheSecretaryAloneResetsAMembersPIN(t *testing.T) {
 	}
 }
 
-func TestApiResets02_AnOfficersPINIsTwoOtherSignatoriesEachWithAReason(t *testing.T) {
+func TestApiResets02_ASignatorysPINIsTwoOtherSignatoriesEachWithAReason(t *testing.T) {
 	w := newResetAPI(t)
-	wantProblem(t, w.reset(t, w.sec, w.loanMem, rpWhy), http.StatusConflict, "officer_needs_two", "the secretary alone resetting a loan officer's PIN")
-	r := decodeAs[rpRequestOut](t, w.raise(t, w.sec, "pin_reset", w.loanMem, ""), http.StatusCreated, "the secretary raising the officer's reset")
+	wantProblem(t, w.reset(t, w.sec, w.treasMem, rpWhy), http.StatusConflict, "officer_needs_two", "the secretary alone resetting the treasurer's PIN")
+	r := decodeAs[rpRequestOut](t, w.raise(t, w.sec, "pin_reset", w.treasMem, ""), http.StatusCreated, "the secretary raising the treasurer's reset")
 	wantProblem(t, w.approve(t, w.chair, r.RequestId, "yes"), http.StatusUnprocessableEntity, "reason_required", "an approval with no reason")
 	one := decodeAs[rpRequestOut](t, w.approve(t, w.chair, r.RequestId, rpApproveWhy), http.StatusCreated, "the chairman's approval")
 	if one.State != "waiting" || len(one.Approvals) != 1 {
 		t.Fatalf("WRONG STATE — after one approval: %+v; want waiting, one approval", one)
 	}
-	if pin, _, _ := w.alive(t, w.loanOfficer); !pin {
-		t.Fatalf("RESET — one approval reset the officer's PIN")
+	if pin, _, _ := w.alive(t, w.treas); !pin {
+		t.Fatalf("RESET — one approval reset the treasurer's PIN")
 	}
 	wantProblem(t, w.approve(t, w.chair, r.RequestId, rpApproveWhy), http.StatusConflict, "already_approved", "the chairman approving twice")
-	two := decodeAs[rpRequestOut](t, w.approve(t, w.treas, r.RequestId, rpApproveWhy), http.StatusCreated, "the treasurer's approval")
+	two := decodeAs[rpRequestOut](t, w.approve(t, w.third, r.RequestId, rpApproveWhy), http.StatusCreated, "the branch officer's approval")
 	if two.State != "done" || len(two.Approvals) != 2 {
 		t.Fatalf("WRONG STATE — after two approvals: %+v; want done", two)
 	}
-	if pin, s, d := w.alive(t, w.loanOfficer); pin || s != 0 || d != 0 {
-		t.Fatalf("STILL ALIVE — two signatories approved; the officer keeps PIN=%v, %d sessions, %d devices", pin, s, d)
+	if pin, s, d := w.alive(t, w.treas); pin || s != 0 || d != 0 {
+		t.Fatalf("STILL ALIVE — two signatories approved; the treasurer keeps PIN=%v, %d sessions, %d devices", pin, s, d)
 	}
 }
 
@@ -217,22 +218,22 @@ func TestApiResets05_OnlyTheSecretaryWithTheMemberPresent(t *testing.T) {
 	w := newResetAPI(t)
 	wantProblem(t, w.changePhone(t, w.sec, w.memberMem, unregistered(), false), http.StatusUnprocessableEntity, "member_present_required", "a change not saying the member is present")
 	wantProblem(t, w.changePhone(t, w.treas, w.memberMem, unregistered(), true), http.StatusForbidden, "not_permitted", "the treasurer changing a member's number")
-	wantProblem(t, w.changePhone(t, w.sec, w.loanMem, unregistered(), true), http.StatusConflict, "officer_needs_two", "the secretary alone changing an officer's number")
+	wantProblem(t, w.changePhone(t, w.sec, w.treasMem, unregistered(), true), http.StatusConflict, "officer_needs_two", "the secretary alone changing the treasurer's number")
 	if phoneOf(t, w.memberMem) != w.phone {
 		t.Fatalf("CHANGED — a refused change moved the number")
 	}
 }
 
-func TestApiResets06_AnOfficersNumberTwoSignatoriesAndTheOldPhoneIsTold(t *testing.T) {
+func TestApiResets06_ASignatorysNumberTwoSignatoriesAndTheOldPhoneIsTold(t *testing.T) {
 	sms := noticesAnswer(t, auth.SendAccepted)
 	w := newResetAPI(t)
-	old, fresh := phoneOf(t, w.loanMem), unregistered()
-	r := decodeAs[rpRequestOut](t, w.raise(t, w.sec, "phone_change", w.loanMem, fresh), http.StatusCreated, "the request")
+	old, fresh := phoneOf(t, w.treasMem), unregistered()
+	r := decodeAs[rpRequestOut](t, w.raise(t, w.sec, "phone_change", w.treasMem, fresh), http.StatusCreated, "the request")
 	decodeAs[rpRequestOut](t, w.approve(t, w.chair, r.RequestId, rpApproveWhy), http.StatusCreated, "the first approval")
 	if len(sms.to(old)) != 0 {
 		t.Fatalf("TOLD EARLY — the old number was texted on one approval; nothing has changed yet")
 	}
-	done := decodeAs[rpRequestOut](t, w.approve(t, w.treas, r.RequestId, rpApproveWhy), http.StatusCreated, "the second approval")
+	done := decodeAs[rpRequestOut](t, w.approve(t, w.third, r.RequestId, rpApproveWhy), http.StatusCreated, "the second approval")
 	if done.State != "done" || done.PhoneChange == nil || done.PhoneChange.OldNumberTold != "accepted" || len(sms.to(old)) != 1 {
 		t.Fatalf("UNTOLD — after two approvals: %+v, %d texts to the old number; want done, the old number told once", done, len(sms.to(old)))
 	}
@@ -253,5 +254,21 @@ func TestApiResets07_TheBanksAreVFDsNewestListWithoutVFDsOwn(t *testing.T) {
 	}
 	if !codes[a] || !codes[b] || codes["090110"] || l.TakenAt == "" {
 		t.Fatalf("WRONG LIST — %+v; want the newest list's banks, when it was taken, and never VFD's own (090110)", l)
+	}
+}
+
+// 0047 (2026-11-30): two signatories are for signing power, not a post; and
+// whoever raised a request never approves it (§10).
+func TestApiResets08_SigningPowerNotAPostAndTheRaiserNeverApproves(t *testing.T) {
+	w := newResetAPI(t)
+	decodeAs[struct{ MemberId string }](t, w.reset(t, w.sec, w.loanMem, rpWhy), http.StatusCreated, "the secretary resetting a loan officer's PIN (they sign nothing)")
+	if pin, _, _ := w.alive(t, w.loanOfficer); pin {
+		t.Fatalf("STILL ALIVE — the loan officer's PIN survived the secretary's reset")
+	}
+	wantProblem(t, w.raise(t, w.chair, "pin_reset", w.loanMem, ""), http.StatusConflict, "not_an_officer", "a two-signatory request about a loan officer")
+	r := decodeAs[rpRequestOut](t, w.raise(t, w.chair, "pin_reset", w.treasMem, ""), http.StatusCreated, "the chairman raising the treasurer's reset")
+	wantProblem(t, w.approve(t, w.chair, r.RequestId, rpApproveWhy), http.StatusForbidden, "raiser_cannot_approve", "the chairman approving the request they raised")
+	if pin, _, _ := w.alive(t, w.treas); !pin {
+		t.Fatalf("RESET — the raiser's refused approval touched the treasurer's PIN")
 	}
 }

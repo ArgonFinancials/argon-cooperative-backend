@@ -6,9 +6,10 @@
 //   - an ordinary member's PIN is reset by the society's current secretary
 //     alone, on their own PIN, with a reason; the old PIN, sessions and
 //     devices die with it;
-//   - an officer's PIN (any current post, signing or not) needs a request and
-//     two OTHER current signatories, each approving on their own PIN with
-//     their own reason;
+//   - a signatory's PIN needs a request and two OTHER current signatories,
+//     each approving on their own PIN with their own reason (0045 also sent a
+//     non-signing officer this way; 0047 returns them to the secretary, and
+//     these tests hold on both);
 //   - a phone change is the secretary's, on their own PIN, with a reason, the
 //     member present and said to be; an officer's number goes the
 //     two-signatory way, the request saying the officer is present;
@@ -27,7 +28,9 @@ const rpWhy = "Member forgot their PIN; identity confirmed in person at the meet
 
 type rpWorld struct {
 	s                        *soc
-	sec, chair, treas        string // secretary (not signing), chairman and treasurer (signing)
+	sec, secMem              string // the secretary (not signing)
+	chair, treas, third      string // chairman, treasurer and a branch officer: all three sign
+	treasMem                 string
 	loanOfficer, loanMem     string // an officer holding a post that does not sign
 	member, memberMem, phone string // an ordinary member with a PIN, a device and a session
 }
@@ -36,11 +39,15 @@ func newResetWorld(t *testing.T) *rpWorld {
 	t.Helper()
 	w := &rpWorld{s: newSociety(t)}
 	w.sec = w.s.user("Secretary")
-	fixture(t, w.s.appoint(w.s.member(w.sec), "secretary", false, "2020-01-01", ""), "the secretary")
+	w.secMem = w.s.member(w.sec)
+	fixture(t, w.s.appoint(w.secMem, "secretary", false, "2020-01-01", ""), "the secretary")
 	w.chair = w.s.user("Chairman")
 	w.s.signatory(w.chair, "chairman")
 	w.treas = w.s.user("Treasurer")
-	w.s.signatory(w.treas, "treasurer")
+	w.treasMem = w.s.signatory(w.treas, "treasurer")
+	w.third = w.s.user("Branch officer")
+	w.s.signatory(w.third, "branch_officer")
+	w.signedIn(t, w.treas)
 	w.loanOfficer = w.s.user("Loan officer")
 	w.loanMem = w.s.member(w.loanOfficer)
 	fixture(t, w.s.appoint(w.loanMem, "loan_officer", false, "2020-01-01", ""), "a loan officer, not signing")
@@ -113,10 +120,12 @@ func noticesFor(t *testing.T, member string) []rpNotice {
 	return out
 }
 
-// officerPath: a request for `kind` about the loan officer, then approvals.
+// officerPath: a request for `kind` about the treasurer (a signatory), raised
+// by the secretary, then approvals. The raiser is never an approver: from 0047
+// they may not be (§10), so no test leans on it either way here.
 func (w *rpWorld) officerPath(t *testing.T, kind, newPhone string, approvers ...string) (string, error) {
 	t.Helper()
-	req, err := rpAct(t, rpA{kind: kind, actor: w.chair, member: w.loanMem, newPhone: newPhone, reason: rpWhy, present: rpYes})
+	req, err := rpAct(t, rpA{kind: kind, actor: w.sec, member: w.treasMem, newPhone: newPhone, reason: rpWhy, present: rpYes})
 	if err != nil {
 		return "", err
 	}
@@ -139,32 +148,39 @@ func TestResetPhone02_OnlyTheSecretaryResetsAMember(t *testing.T) {
 	}
 }
 
-func TestResetPhone03_AnOfficersPINIsNeverOneOfficersEvenANonSigningOne(t *testing.T) {
+// (A non-signing officer's PIN was two signatories' in 0045; from 0047 it is
+// the secretary's alone, tested in tier1_0047_test.go.)
+func TestResetPhone03_ASignatorysPINIsNeverOneOfficers(t *testing.T) {
 	w := newResetWorld(t)
-	_, err := rpAct(t, rpA{kind: "member_reset", actor: w.sec, member: w.loanMem, reason: rpWhy})
-	refused(t, err, "the secretary alone resetting a loan officer's PIN (an officer's PIN opens more than their own savings)", refusedAs("signatory_reset_needs_two"))
+	_, err := rpAct(t, rpA{kind: "member_reset", actor: w.sec, member: w.treasMem, reason: rpWhy})
+	refused(t, err, "the secretary alone resetting the treasurer's PIN (a signatory's PIN authorises money)", refusedAs("signatory_reset_needs_two"))
+	if pin, _, _ := w.alive(t, w.treas); !pin {
+		t.Fatalf("RESET — a refused reset still took the treasurer's PIN")
+	}
 }
 
-func TestResetPhone04_TwoOtherSignatoriesResetAnOfficer(t *testing.T) {
+func TestResetPhone04_TwoOtherSignatoriesResetASignatory(t *testing.T) {
 	w := newResetWorld(t)
-	_, err := w.officerPath(t, "signatory_reset_request", "", w.chair)
+	_, err := rpAct(t, rpA{kind: "signatory_reset_request", actor: w.sec, member: w.memberMem, reason: rpWhy})
+	refused(t, err, "a two-signatory request about an ordinary member (theirs is the secretary's alone)", refusedAs("signatory_reset_needs_two"))
+	_, err = w.officerPath(t, "signatory_reset_request", "", w.chair)
 	accepted(t, err, "a request and one approval")
-	if pin, _, _ := w.alive(t, w.loanOfficer); !pin {
-		t.Fatalf("RESET — one approval reset an officer's PIN; two are needed")
+	if pin, _, _ := w.alive(t, w.treas); !pin {
+		t.Fatalf("RESET — one approval reset a signatory's PIN; two are needed")
 	}
 	w2 := newResetWorld(t)
-	_, err = w2.officerPath(t, "signatory_reset_request", "", w2.chair, w2.treas)
-	accepted(t, err, "a request for a non-signing officer, approved by two signatories each with a reason")
-	if pin, s, d := w2.alive(t, w2.loanOfficer); pin || s != 0 || d != 0 {
-		t.Fatalf("STILL ALIVE — two signatories approved; the officer keeps PIN=%v, %d sessions, %d devices", pin, s, d)
+	_, err = w2.officerPath(t, "signatory_reset_request", "", w2.chair, w2.third)
+	accepted(t, err, "a request for the treasurer, approved by two other signatories each with a reason")
+	if pin, s, d := w2.alive(t, w2.treas); pin || s != 0 || d != 0 {
+		t.Fatalf("STILL ALIVE — two signatories approved; the treasurer keeps PIN=%v, %d sessions, %d devices", pin, s, d)
 	}
 }
 
 func TestResetPhone05_EachApprovingSignatoryStatesTheirReason(t *testing.T) {
 	w := newResetWorld(t)
-	req, err := rpAct(t, rpA{kind: "signatory_reset_request", actor: w.chair, member: w.loanMem, reason: rpWhy})
+	req, err := rpAct(t, rpA{kind: "signatory_reset_request", actor: w.sec, member: w.treasMem, reason: rpWhy})
 	fixture(t, err, "the request")
-	_, err = rpAct(t, rpA{kind: "signatory_approval", actor: w.treas, request: req})
+	_, err = rpAct(t, rpA{kind: "signatory_approval", actor: w.chair, request: req})
 	refused(t, err, "an approval that gives no reason", refusedAs("approval_states_reason"))
 }
 
@@ -191,11 +207,11 @@ func TestResetPhone07_TheMemberIsPresentAndTheActSaysSo(t *testing.T) {
 	}
 }
 
-func TestResetPhone08_AnOfficersNumberNeedsTwoEvenANonSigningOne(t *testing.T) {
+func TestResetPhone08_ASignatorysNumberNeedsTwo(t *testing.T) {
 	w := newResetWorld(t)
-	_, err := rpAct(t, rpA{kind: "phone_change", actor: w.sec, member: w.loanMem, newPhone: unregistered(), reason: rpWhy, present: rpYes})
-	refused(t, err, "the secretary alone changing a loan officer's number", refusedAs("signatory_phone_needs_two"))
-	_, err = rpAct(t, rpA{kind: "signatory_phone_request", actor: w.chair, member: w.loanMem, newPhone: unregistered(), reason: rpWhy, present: rpNo})
+	_, err := rpAct(t, rpA{kind: "phone_change", actor: w.sec, member: w.treasMem, newPhone: unregistered(), reason: rpWhy, present: rpYes})
+	refused(t, err, "the secretary alone changing the treasurer's number", refusedAs("signatory_phone_needs_two"))
+	_, err = rpAct(t, rpA{kind: "signatory_phone_request", actor: w.sec, member: w.treasMem, newPhone: unregistered(), reason: rpWhy, present: rpNo})
 	refused(t, err, "an officer's phone request not saying the officer is present", refusedAs("phone_change_member_present"))
 }
 
@@ -212,11 +228,11 @@ func TestResetPhone09_TheOldNumberIsToldWhoChangedIt(t *testing.T) {
 
 func TestResetPhone10_TheOldNumberIsToldOnTheTwoSignatoryPathToo(t *testing.T) {
 	w := newResetWorld(t)
-	old, fresh := phoneOf(t, w.loanMem), unregistered()
-	_, err := w.officerPath(t, "signatory_phone_request", fresh, w.chair, w.treas)
-	accepted(t, err, "an officer's number changed by a request and two signatories")
-	n := noticesFor(t, w.loanMem)
-	if len(n) != 1 || n[0].old != old || n[0].new != fresh || n[0].actor != w.treas || n[0].kind != "signatory_approval" {
+	old, fresh := phoneOf(t, w.treasMem), unregistered()
+	_, err := w.officerPath(t, "signatory_phone_request", fresh, w.chair, w.third)
+	accepted(t, err, "a signatory's number changed by a request and two other signatories")
+	n := noticesFor(t, w.treasMem)
+	if len(n) != 1 || n[0].old != old || n[0].new != fresh || n[0].actor != w.third || n[0].kind != "signatory_approval" {
 		t.Fatalf("UNTOLD — after the change the notices are %+v; want one, to %s, naming the approval that completed it", n, old)
 	}
 }

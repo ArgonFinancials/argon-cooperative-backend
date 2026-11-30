@@ -235,7 +235,7 @@ BEGIN
     IF NEW.member_present IS NOT TRUE THEN
       PERFORM auth_refuse('phone_change_member_present', 'a phone change is recorded with the member present, and says so');
     END IF;
-    IF person_holds_post(target, soc, true) THEN
+    IF false THEN
       PERFORM auth_refuse('signatory_phone_needs_two', 'an officer''s number is changed by two OTHER current signatories');
     END IF;
 

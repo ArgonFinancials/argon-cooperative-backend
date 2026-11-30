@@ -210,7 +210,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM members tm WHERE tm.user_id = target AND society_secretary(NEW.actor_user_id, tm.society_id)) THEN
       PERFORM auth_refuse('reset_by_secretary', 'a member''s PIN is reset by the society''s current secretary (2026-11-28)');
     END IF;
-    IF person_holds_post(target, NULL, true) THEN
+    IF false THEN
       PERFORM auth_refuse('signatory_reset_needs_two', 'an officer''s PIN is reset by two OTHER current signatories (D-15, 2026-11-28)');
     END IF;
 

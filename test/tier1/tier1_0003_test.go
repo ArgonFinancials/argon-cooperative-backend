@@ -487,21 +487,26 @@ func TestAuthC_Control_OfficerResetsMember(t *testing.T) {
 // =============================================================================
 
 type sigFixture struct {
-	a                     *authT
-	target, first, second person
-	request               string
+	a                             *authT
+	target, first, second, raiser person
+	request                       string
 }
 
-// Treasurer (target, locked out), chairman and secretary (the other two).
+// Treasurer (target, locked out), chairman and secretary (the other two), the
+// request raised by a branch officer who signs nothing: from 0047 whoever
+// raises a request never approves it (§10, 2026-11-30), so the raiser is a
+// fourth person on every schema. (Not a loan officer: D4 appoints one, and a
+// society has one current holder of a post.)
 func (a *authT) sigReset() *sigFixture {
 	f := &sigFixture{a: a,
 		target: a.officer("Treasurer", "treasurer", true),
 		first:  a.officer("Chairman", "chairman", true),
-		second: a.officer("Secretary", "secretary", true)}
+		second: a.officer("Secretary", "secretary", true),
+		raiser: a.officer("Branch officer", "branch_officer", false)}
 	a.withPIN(f.target.user)
 	a.session(f.target.user, a.device(f.target.user))
 	var err error
-	f.request, err = a.act(act{kind: "signatory_reset_request", actor: f.first.user, proof: a.proof(f.first.user, "pin", "signatory_reset_request"),
+	f.request, err = a.act(act{kind: "signatory_reset_request", actor: f.raiser.user, proof: a.proof(f.raiser.user, "pin", "signatory_reset_request"),
 		targetUser: f.target.user, targetMember: f.target.member, reason: why})
 	fixture(a.t, err, "signatory reset request")
 	return f
@@ -575,10 +580,11 @@ func TestAuthD6_ApprovalCannotPredateTheRequest(t *testing.T) {
 	a := newAuth(t)
 	target := a.officer("Treasurer", "treasurer", true)
 	first := a.officer("Chairman", "chairman", true)
+	raiser := a.officer("Loan officer", "loan_officer", false)
 	a.withPIN(target.user)
 	early := a.proof(first.user, "pin", "signatory_approval")
 	a.advance(time.Minute)
-	req, err := a.act(act{kind: "signatory_reset_request", actor: first.user, proof: a.proof(first.user, "pin", "signatory_reset_request"),
+	req, err := a.act(act{kind: "signatory_reset_request", actor: raiser.user, proof: a.proof(raiser.user, "pin", "signatory_reset_request"),
 		targetUser: target.user, targetMember: target.member, reason: why})
 	fixture(t, err, "request")
 	_, err = a.act(act{kind: "signatory_approval", actor: first.user, proof: early, request: req, targetUser: target.user})
@@ -674,8 +680,9 @@ func TestAuthE_TwoSignatoriesChangeASignatorysPhone(t *testing.T) {
 	target := a.officer("Treasurer", "treasurer", true)
 	first := a.officer("Chairman", "chairman", true)
 	second := a.officer("Secretary", "secretary", true)
+	raiser := a.officer("Loan officer", "loan_officer", false) // never an approver (0047)
 	fresh := unregistered()
-	req, err := a.act(act{kind: "signatory_phone_request", actor: first.user, proof: a.proof(first.user, "pin", "signatory_phone_request"),
+	req, err := a.act(act{kind: "signatory_phone_request", actor: raiser.user, proof: a.proof(raiser.user, "pin", "signatory_phone_request"),
 		targetUser: target.user, targetMember: target.member, newPhone: fresh, reason: why})
 	fixture(t, err, "request")
 	for _, by := range []person{first, second} {

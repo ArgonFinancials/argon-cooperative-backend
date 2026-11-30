@@ -23,13 +23,15 @@ REQ_PRESENT = "    IF NEW.kind = 'signatory_phone_request' AND NEW.member_presen
 NOTICE_TRIGGER = "CREATE TRIGGER members_phone_change_notice AFTER UPDATE OF phone ON members\n  FOR EACH ROW EXECUTE FUNCTION phone_change_notice();\n"
 R = {
  "reset_any_officer": [(SEC, OFF)],
- "officer_one_reset": [(RESET_TWO, RESET_TWO.replace("NULL, false)", "NULL, true)"))],
- "request_signing_only": [(REQ_TARGET, REQ_TARGET.replace("soc, false)", "soc, true)"))],
+ # (2026-11-30: these three narrowed a check to signatories; 0047 made that
+ # the rule, so they now turn the check off, and the tests use a signatory.)
+ "officer_one_reset": [(RESET_TWO, OFF + "\n      PERFORM auth_refuse('signatory_reset_needs_two'")],
+ "request_any_target": [(REQ_TARGET, OFF + "\n      PERFORM auth_refuse('signatory_reset_needs_two', 'this path")],
  "approval_silent": [("    IF NEW.reason IS NULL OR length(trim(NEW.reason)) <= 10 THEN\n      PERFORM auth_refuse('approval_states_reason'",
                       OFF + "\n      PERFORM auth_refuse('approval_states_reason'")],
  "phone_any_officer": [("    IF NOT society_secretary(NEW.actor_user_id, soc) THEN", OFF)],
  "phone_absent_ok": [("    IF NEW.member_present IS NOT TRUE THEN", OFF)],
- "officer_phone_one": [(PHONE_TWO, PHONE_TWO.replace("soc, false)", "soc, true)"))],
+ "officer_phone_one": [(PHONE_TWO, OFF + "\n      PERFORM auth_refuse('signatory_phone_needs_two'")],
  "request_absent_ok": [(REQ_PRESENT, OFF)],
  "notice_missing": [(NOTICE_TRIGGER, "")],
  "notice_one_path": [("  IF act IS NULL THEN\n    SELECT a.id INTO act", "  IF false THEN\n    SELECT a.id INTO act")],
@@ -40,13 +42,10 @@ R = {
  # Over-strict, for the control: no member's PIN is ever reset.
  "c_no_member_reset": [(SEC, "    IF true THEN")],
 }
-# M0: every rule of 0045 off. The partial mutants (a check narrowed to
-# signatories) and the over-strict one are not in it; M0 turns those checks
-# off entirely instead.
-M0_OFF = ["reset_any_officer", "approval_silent", "phone_any_officer", "phone_absent_ok", "request_absent_ok",
-          "notice_missing", "sent_twice", "editable"]
-M0_EXTRA = [(RESET_TWO, OFF + "\n      PERFORM auth_refuse('signatory_reset_needs_two'"),
-            (PHONE_TWO, OFF + "\n      PERFORM auth_refuse('signatory_phone_needs_two'")]
+# M0: every rule of 0045 off. The over-strict one is not in it.
+M0_OFF = ["reset_any_officer", "officer_one_reset", "request_any_target", "approval_silent", "phone_any_officer",
+          "phone_absent_ok", "officer_phone_one", "request_absent_ok", "notice_missing", "sent_twice", "editable"]
+M0_EXTRA = []
 
 def apply(t, names):
     for n in names:

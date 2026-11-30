@@ -21,7 +21,7 @@ for m in ['onCredentialAct', 'credTarget', 'nameOf', 'tellOldNumber', 'notice', 
     body = re.sub(r'\) ' + m + r'\(', ') fz' + m[0].upper() + m[1:] + '(', body)
 for name in ['credAct', 'nilIfEmpty', 'noticeSelect', 'scanNotice', 'lagos', 'last4Of',
              'notSecretaryReset', 'notSecretaryPhone', 'notOfficerRequest', 'notSignatoryApproval', 'ownCredential', 'officerNeedsTwo',
-             'notAnOfficer', 'memberPresentRequired', 'newPhoneRequired', 'phoneInvalid', 'sameNumber', 'alreadyDone', 'alreadyApproved',
+             'notAnOfficer', 'raiserCannotApprove', 'memberPresentRequired', 'newPhoneRequired', 'phoneInvalid', 'sameNumber', 'alreadyDone', 'alreadyApproved',
              'requestExpired', 'reasonRequired', 'vfdBankCode', 'e164NG']:
     body = re.sub(r'(?<![\w.])' + name + r'\b', 'fz' + name[0].upper() + name[1:], body)
 body = body.replace('s.officerHere(ctx, ', 'f.fqOfficer(ctx, ').replace('s.holdsPostIn(ctx, ', 'f.fzHoldsPostIn(ctx, ')
@@ -97,6 +97,12 @@ brk('''	reason := strings.TrimSpace(b.Reason)
 		return api.ApproveOfficerRequest422JSONResponse''')
 brk('''		case c == "approval_states_reason":''', '''		case c == "approval_states_reason" && f.brk != "approval_reason_500":''')
 brk('''		if wrote {''', '''		if wrote && f.brk != "approval_untold" {''')
+# raiser_approval_500: the raiser's approval reaches the database, its refusal unsaid: 500.
+brk('''	case r.RaisedByUserId.String() == caller:''', '''	case r.RaisedByUserId.String() == caller && f.brk != "raiser_approval_500":''')
+brk('''		case c == "approval_not_by_raiser":''', '''		case c == "approval_not_by_raiser" && f.brk != "raiser_approval_500":''')
+# needs_two_by_post: 0045's rule: anyone holding a post sent to two signatories.
+brk('''credential_needs_two(m.user_id)''', '''CASE WHEN $3 THEN m.user_id IS NOT NULL AND person_holds_post(m.user_id, m.society_id) ELSE credential_needs_two(m.user_id) END''')
+brk('''FROM members m WHERE m.id = $1 AND m.society_id = $2`, member, society)''', '''FROM members m WHERE m.id = $1 AND m.society_id = $2`, member, society, f.brk == "needs_two_by_post")''')
 # banks_vfd_own_listed: VFD's own bank offered.
 brk('''FROM vfd_banks_current WHERE code <> $1 ORDER BY name, code`, fzVfdBankCode)''', '''FROM vfd_banks_current WHERE code <> $1 ORDER BY name, code`, map[bool]string{true: "none", false: fzVfdBankCode}[f.brk == "banks_vfd_own_listed"])''')
 
@@ -119,6 +125,8 @@ hdr = '''//go:build tier1
 //	approval_reason_500       an approval with no reason: 500
 //	approval_untold           an officer's old number untold when two approve
 //	banks_vfd_own_listed      VFD's own bank (090110) offered
+//	raiser_approval_500       the raiser's own approval: not said, 500
+//	needs_two_by_post         anyone holding a post sent to two signatories (0045's rule)
 package tier1
 
 import (

@@ -17,6 +17,8 @@
 //	approval_reason_500       an approval with no reason: 500
 //	approval_untold           an officer's old number untold when two approve
 //	banks_vfd_own_listed      VFD's own bank (090110) offered
+//	raiser_approval_500       the raiser's own approval: not said, 500
+//	needs_two_by_post         anyone holding a post sent to two signatories (0045's rule)
 package tier1
 
 import (
@@ -71,10 +73,11 @@ func (f *fakeAPI) fzOnCredentialAct(ctx context.Context, proof string, a fzCredA
 }
 
 // credTarget: the member record in the society: its person (nil: none), its
-// number, and whether that person holds a current post in the society.
+// number, and whether that person's PIN and number need two other
+// signatories: they sign in any society, or are a secretary (0047).
 func (f *fakeAPI) fzCredTarget(ctx context.Context, society, member string) (user *string, phone string, officer, found bool, err error) {
-	err = f.db.QueryRow(ctx, `SELECT m.user_id::text, m.phone, m.user_id IS NOT NULL AND person_holds_post(m.user_id, m.society_id)
-		FROM members m WHERE m.id = $1 AND m.society_id = $2`, member, society).Scan(&user, &phone, &officer)
+	err = f.db.QueryRow(ctx, `SELECT m.user_id::text, m.phone, CASE WHEN $3 THEN m.user_id IS NOT NULL AND person_holds_post(m.user_id, m.society_id) ELSE credential_needs_two(m.user_id) END
+		FROM members m WHERE m.id = $1 AND m.society_id = $2`, member, society, f.brk == "needs_two_by_post").Scan(&user, &phone, &officer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", false, false, nil
 	}
@@ -556,6 +559,8 @@ func (f *fakeAPI) ApproveOfficerRequest(ctx context.Context, req api.ApproveOffi
 		return api.ApproveOfficerRequest409JSONResponse(fzRequestExpired), nil
 	case target == caller:
 		return api.ApproveOfficerRequest403JSONResponse(fzOwnCredential), nil
+	case r.RaisedByUserId.String() == caller && f.brk != "raiser_approval_500":
+		return api.ApproveOfficerRequest403JSONResponse(fzRaiserCannotApprove), nil
 	}
 	for _, a := range r.Approvals {
 		if a.ByUserId.String() == caller {
@@ -580,6 +585,8 @@ func (f *fakeAPI) ApproveOfficerRequest(ctx context.Context, req api.ApproveOffi
 			return api.ApproveOfficerRequest403JSONResponse(stepUpProblem("signatory_approval")), nil
 		case c == "reset_approver_not_target":
 			return api.ApproveOfficerRequest403JSONResponse(fzOwnCredential), nil
+		case c == "approval_not_by_raiser" && f.brk != "raiser_approval_500":
+			return api.ApproveOfficerRequest403JSONResponse(fzRaiserCannotApprove), nil
 		case c == "reset_approver_is_signatory":
 			return api.ApproveOfficerRequest403JSONResponse(fzNotSignatoryApproval), nil
 		case c == "reset_one_approval_per_person":
@@ -639,8 +646,9 @@ var (
 	fzNotOfficerRequest     = api.Problem{Code: "not_permitted", Message: "a request for an officer is raised by a current officer of the society (not the auditor)"}
 	fzNotSignatoryApproval  = api.Problem{Code: "not_permitted", Message: "an approval is given by a current signatory of the society"}
 	fzOwnCredential         = api.Problem{Code: "conflict_of_interest", Message: "nobody resets their own PIN or changes their own number"}
-	fzOfficerNeedsTwo       = api.Problem{Code: "officer_needs_two", Message: "this member holds a post: two other signatories approve it (POST /societies/{societyId}/officer-requests)"}
-	fzNotAnOfficer          = api.Problem{Code: "not_an_officer", Message: "this member holds no post: the secretary does this alone"}
+	fzOfficerNeedsTwo       = api.Problem{Code: "officer_needs_two", Message: "this member signs for a society, or is a secretary: two other signatories approve it (POST /societies/{societyId}/officer-requests)"}
+	fzNotAnOfficer          = api.Problem{Code: "not_an_officer", Message: "this member signs nothing and is not the secretary: the secretary does this alone"}
+	fzRaiserCannotApprove   = api.Problem{Code: "raiser_cannot_approve", Message: "you raised this request: two OTHER signatories approve it"}
 	fzMemberPresentRequired = api.Problem{Code: "member_present_required", Message: "a number is changed with the member present, and the request says so"}
 	fzNewPhoneRequired      = api.Problem{Code: "new_phone_required", Message: "a number change names the new number"}
 	fzPhoneInvalid          = api.Problem{Code: "phone_invalid", Message: "a Nigerian number: +234…, 234… or 0…"}

@@ -13,9 +13,14 @@ package api
 //   this sends it after the change commits and records what came of it.
 //   GET /societies/{s}/members/{m}/phone-changes: the changes, and whether
 //   each old number was told.
-//   POST/GET /societies/{s}/officer-requests and POST .../{r}/approvals: an
-//   officer's PIN or number (anyone holding a post): a request, then two OTHER
-//   current signatories, each on their own step-up with their own reason.
+//   POST/GET /societies/{s}/officer-requests and POST .../{r}/approvals: a
+//   signatory's PIN or number, or the secretary's (0047, 2026-11-30: signing
+//   power, not a post): a request, then two OTHER current signatories, never
+//   the one who raised it, each on their own step-up with their own reason.
+//   An officer who signs nothing is the secretary's alone, like any member.
+//
+//   "memberPresent" is the secretary's ASSERTION, under their PIN, that the
+//   member is with them; it is recorded as theirs, not as a fact.
 //
 // Every refusal that can be known is checked here first, so a refused request
 // spends nothing (the proof stays good); the database checks every rule again.
@@ -56,9 +61,10 @@ func (s *server) onCredentialAct(ctx context.Context, proof string, a credAct) (
 }
 
 // credTarget: the member record in the society: its person (nil: none), its
-// number, and whether that person holds a current post in the society.
+// number, and whether that person's PIN and number need two other
+// signatories: they sign in any society, or are a secretary (0047).
 func (s *server) credTarget(ctx context.Context, society, member string) (user *string, phone string, officer, found bool, err error) {
-	err = s.db.QueryRow(ctx, `SELECT m.user_id::text, m.phone, m.user_id IS NOT NULL AND person_holds_post(m.user_id, m.society_id)
+	err = s.db.QueryRow(ctx, `SELECT m.user_id::text, m.phone, credential_needs_two(m.user_id)
 		FROM members m WHERE m.id = $1 AND m.society_id = $2`, member, society).Scan(&user, &phone, &officer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", false, false, nil
@@ -528,6 +534,8 @@ func (s *server) ApproveOfficerRequest(ctx context.Context, req ApproveOfficerRe
 		return ApproveOfficerRequest409JSONResponse(requestExpired), nil
 	case target == caller:
 		return ApproveOfficerRequest403JSONResponse(ownCredential), nil
+	case r.RaisedByUserId.String() == caller:
+		return ApproveOfficerRequest403JSONResponse(raiserCannotApprove), nil
 	}
 	for _, a := range r.Approvals {
 		if a.ByUserId.String() == caller {
@@ -552,6 +560,8 @@ func (s *server) ApproveOfficerRequest(ctx context.Context, req ApproveOfficerRe
 			return ApproveOfficerRequest403JSONResponse(stepUpProblem("signatory_approval")), nil
 		case c == "reset_approver_not_target":
 			return ApproveOfficerRequest403JSONResponse(ownCredential), nil
+		case c == "approval_not_by_raiser":
+			return ApproveOfficerRequest403JSONResponse(raiserCannotApprove), nil
 		case c == "reset_approver_is_signatory":
 			return ApproveOfficerRequest403JSONResponse(notSignatoryApproval), nil
 		case c == "reset_one_approval_per_person":
@@ -611,8 +621,9 @@ var (
 	notOfficerRequest     = Problem{Code: "not_permitted", Message: "a request for an officer is raised by a current officer of the society (not the auditor)"}
 	notSignatoryApproval  = Problem{Code: "not_permitted", Message: "an approval is given by a current signatory of the society"}
 	ownCredential         = Problem{Code: "conflict_of_interest", Message: "nobody resets their own PIN or changes their own number"}
-	officerNeedsTwo       = Problem{Code: "officer_needs_two", Message: "this member holds a post: two other signatories approve it (POST /societies/{societyId}/officer-requests)"}
-	notAnOfficer          = Problem{Code: "not_an_officer", Message: "this member holds no post: the secretary does this alone"}
+	officerNeedsTwo       = Problem{Code: "officer_needs_two", Message: "this member signs for a society, or is a secretary: two other signatories approve it (POST /societies/{societyId}/officer-requests)"}
+	notAnOfficer          = Problem{Code: "not_an_officer", Message: "this member signs nothing and is not the secretary: the secretary does this alone"}
+	raiserCannotApprove   = Problem{Code: "raiser_cannot_approve", Message: "you raised this request: two OTHER signatories approve it"}
 	memberPresentRequired = Problem{Code: "member_present_required", Message: "a number is changed with the member present, and the request says so"}
 	newPhoneRequired      = Problem{Code: "new_phone_required", Message: "a number change names the new number"}
 	phoneInvalid          = Problem{Code: "phone_invalid", Message: "a Nigerian number: +234…, 234… or 0…"}
