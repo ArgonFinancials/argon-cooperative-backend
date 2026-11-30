@@ -2,19 +2,31 @@
 # INSTALLS THE VFD RELAY ON THE WALLET'S SERVER (README.md beside this file).
 # Run as root, from a copy of this folder with the built binary beside it:
 #
-#   sudo bash install.sh --domain vfd-relay.example.com            # install / update
-#   sudo bash install.sh --set VFD_ACCESS_TOKEN                     # a secret, typed unseen
+#   sudo bash install.sh --front caddy --domain vfd-relay.example.com   # install / update
+#   sudo bash install.sh --set VFD_ACCESS_TOKEN                          # a secret, typed unseen
+#
+# --front says what already serves this server's ports 80 and 443, and so
+# who holds the relay's door and certificate. It is required: a wallet server
+# found running Caddy when this script assumed nginx (2026-11-30) is why.
+#   caddy  the server's Caddy. This writes /etc/caddy/argon-vfd-proxy.caddy and
+#          NEVER edits the wallet's Caddyfile: its owner adds one import line
+#          by hand. Until that line is there the script stops and says so.
+#          Then Caddy checks the whole config before reloading, and a config
+#          it refuses leaves the running one untouched.
+#   nginx  nginx and certbot, with a site of its own.
 #
 # It touches only what is the relay's: its user, /opt/argon-vfd-proxy,
-# /etc/argon-vfd-proxy, its unit, its logrotate file, its nginx site and its
-# certificate. It reads nothing of the wallet's and changes none of it.
+# /etc/argon-vfd-proxy, its unit, its logrotate file, and its own site file
+# (and, for nginx, its certificate). It reads nothing of the wallet's apps and
+# changes none of them.
 #
 # Every step is read back after it is applied: a unit "started" is checked
 # active, a site "reloaded" is checked answering, a refusal is checked refused.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-DOMAIN='' COOP_ADDR=54.85.168.60 PORT=8443 SET=''
+DOMAIN='' COOP_ADDR=54.85.168.60 PORT=8443 SET='' FRONT=''
 while (($#)); do case $1 in
+  --front) FRONT=$2; shift 2 ;;
   --domain) DOMAIN=$2; shift 2 ;;
   --coop-addr) COOP_ADDR=$2; shift 2 ;;
   --port) PORT=$2; shift 2 ;;
@@ -47,10 +59,18 @@ if [[ -n $SET ]]; then
   exit 0
 fi
 
-[[ -n $DOMAIN ]] || die "--domain is required: the relay's own DNS name, pointing at this server"
+[[ $FRONT == caddy || $FRONT == nginx ]] || die "--front caddy or --front nginx is required: whichever already serves this server's ports 80 and 443 (sudo ss -ltnp | grep -E ':(80|443)\\b')"
+[[ $DOMAIN =~ ^[A-Za-z0-9.-]+$ ]] || die "--domain is required: the relay's own DNS name, pointing at this server"
+[[ $COOP_ADDR =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && $PORT =~ ^[0-9]+$ ]] || die "--coop-addr is one IPv4 address and --port a number"
 [[ -x $HERE/vfd-proxy ]] || die "no vfd-proxy binary beside install.sh (go build -o vfd-proxy ./cmd/vfd-proxy, GOOS=linux)"
-command -v nginx >/dev/null || die "nginx is not installed"
-command -v certbot >/dev/null || die "certbot is not installed (apt-get install certbot)"
+if [[ $FRONT == nginx ]]; then
+  command -v nginx >/dev/null || die "nginx is not installed"
+  command -v certbot >/dev/null || die "certbot is not installed (apt-get install certbot)"
+else
+  command -v caddy >/dev/null || die "caddy is not installed"
+  [[ -f /etc/caddy/Caddyfile ]] || die "no /etc/caddy/Caddyfile: this script supports a Caddy run as the packaged service"
+  [[ -f $HERE/argon-vfd-proxy.caddy.in ]] || die "no argon-vfd-proxy.caddy.in beside install.sh"
+fi
 for v in VFD_BASE_URL VFD_ACCESS_TOKEN PROXY_KEYS; do
   grep -Eq "^$v=.+" "$ENVF" || die "$v is empty in $ENVF: set it first with: bash install.sh --set $v"
 done
@@ -72,6 +92,53 @@ hdr=$(curl -s -o /dev/null -D - http://127.0.0.1:8095/account/enquiry | tr -d '\
 grep -qi '^x-argon-proxy: bad_signature' <<<"$hdr" || die "the relay is not answering on 127.0.0.1:8095 as itself"
 ok "argon-vfd-proxy active, refusing an unsigned call as its own"
 
+# Applied means confirmed: this server is not the cooperative, so the door
+# must refuse it, on a certificate that verifies for the name. Caddy gets its
+# certificate in the background after a reload, so it is given time.
+door_refuses_here() {  # tries
+  local code='' i
+  for ((i = 0; i < $1; i++)); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:$PORT:127.0.0.1" "https://$DOMAIN:$PORT/account/enquiry" || true)
+    [[ $code == 403 ]] && return 0
+    sleep 3
+  done
+  die "https://$DOMAIN:$PORT from this server answered ${code:-nothing}; want 403 (only $COOP_ADDR is let in, and the certificate must verify)"
+}
+
+# ---- caddy ----------------------------------------------------------------------
+if [[ $FRONT == caddy ]]; then
+  SNIP=/etc/caddy/argon-vfd-proxy.caddy
+  IMPORT="import $SNIP"
+  sed -e "s/@RELAY_DOMAIN@/$DOMAIN/g" -e "s/@RELAY_PORT@/$PORT/g" -e "s/@COOP_ADDR@/$COOP_ADDR/g" \
+    "$HERE/argon-vfd-proxy.caddy.in" > "$SNIP.new"
+  chmod 0644 "$SNIP.new"
+  mv "$SNIP.new" "$SNIP"
+  ok "$SNIP written (the relay's own file)"
+  # The wallet's Caddyfile is its owner's. Never edited here: say what to add.
+  if ! grep -qxF "$IMPORT" /etc/caddy/Caddyfile; then
+    echo
+    echo "NEXT, BY HAND: the wallet's Caddyfile does not import the relay's site yet."
+    echo "Add this one line at the END of /etc/caddy/Caddyfile, on its own line:"
+    echo
+    echo "    $IMPORT"
+    echo
+    echo "Then run this script again with the same arguments. Caddy has not been touched."
+    exit 0
+  fi
+  caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate >/dev/null \
+    || die "Caddy refuses the config with the relay's site in it (above). Caddy was NOT reloaded; the wallet runs on as it was. Remove the import line to go back."
+  ok "Caddy accepts the whole config"
+  systemctl reload caddy || die "systemctl reload caddy failed: Caddy keeps the config it had. journalctl -u caddy -n 30"
+  systemctl is-active --quiet caddy || die "caddy is not active after the reload: journalctl -u caddy -n 30"
+  ok "Caddy reloaded and active"
+  door_refuses_here 40
+  ok "Caddy serves $DOMAIN:$PORT with a valid certificate and refuses every address but $COOP_ADDR"
+  echo
+  echo "Installed. Still to do outside this server: the security group opens TCP $PORT to $COOP_ADDR/32 only."
+  echo "Then, from the cooperative's server: deploy/README.md, \"The VFD relay\", step 4 (the first signed call)."
+  exit 0
+fi
+
 # ---- nginx and the certificate ------------------------------------------------
 render() { sed -e "s/@RELAY_DOMAIN@/$DOMAIN/g" -e "s/@RELAY_PORT@/$PORT/g" -e "s/@COOP_ADDR@/$COOP_ADDR/g" "$HERE/argon-vfd-proxy.conf.in"; }
 SITE=/etc/nginx/sites-available/argon-vfd-proxy
@@ -89,11 +156,7 @@ render > "$SITE"
 ln -sf "$SITE" /etc/nginx/sites-enabled/argon-vfd-proxy
 nginx -t -q || die "nginx -t failed; the site is written but nginx was not reloaded"
 systemctl reload nginx
-sleep 1
-# Applied means confirmed: this server is not the cooperative, so nginx must
-# refuse it, with a certificate that verifies for the name.
-code=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$DOMAIN:$PORT:127.0.0.1" "https://$DOMAIN:$PORT/account/enquiry" || true)
-[[ $code == 403 ]] || die "https://$DOMAIN:$PORT from this server answered $code; want 403 (only $COOP_ADDR is let in, and the certificate must verify)"
+door_refuses_here 3
 ok "nginx serves $DOMAIN:$PORT with a valid certificate and refuses every address but $COOP_ADDR"
 echo
 echo "Installed. Still to do outside this server: the security group opens TCP $PORT to $COOP_ADDR/32 only."

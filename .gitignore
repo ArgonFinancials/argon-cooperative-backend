@@ -5,3 +5,6 @@
 deploy/env/*.env
 /.backups
 *.pem
+
+# The relay binary, built for the wallet server (deploy/vfd-proxy/INSTALL.md); never committed.
+deploy/vfd-proxy/vfd-proxy

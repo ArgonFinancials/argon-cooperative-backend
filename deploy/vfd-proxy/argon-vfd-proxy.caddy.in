@@ -1,0 +1,39 @@
+# THE VFD RELAY'S DOOR, for a wallet server that runs Caddy rather than nginx
+# (deploy/vfd-proxy/README.md). Rendered by `install.sh --front caddy` into
+# /etc/caddy/argon-vfd-proxy.caddy. The wallet's own Caddyfile imports it with
+# ONE line its owner adds by hand; install.sh never edits that file.
+#
+# The same door as the nginx site (argon-vfd-proxy.conf.in), in Caddy's words:
+#   - Two layers, each enough alone: the security group opens @RELAY_PORT@ to
+#     @COOP_ADDR@/32 only, and this site answers any other address 403 before
+#     anything is read. remote_ip is the connection's own address (Caddy
+#     2.7+), never a header a caller could write.
+#   - A real certificate for @RELAY_DOMAIN@, which Caddy obtains and renews
+#     itself through the ports it already holds (80 and 443): no certbot.
+#   - Nothing interpreted, retried or changed: no retries (Caddy retries only
+#     when told to), responses streamed back as they came, a 1 MB body
+#     limit, and 55 seconds for the relay's answer (it gives VFD 50; the
+#     cooperative waits 60).
+
+@RELAY_DOMAIN@:@RELAY_PORT@ {
+	@coop remote_ip @COOP_ADDR@
+	handle @coop {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy 127.0.0.1:8095 {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 55s
+				write_timeout 30s
+			}
+		}
+	}
+	handle {
+		respond 403
+	}
+	# To Caddy's own log (the journal). The relay's record of every call it
+	# was asked is its own: /var/log/argon-vfd-proxy/requests.log.
+	log
+}

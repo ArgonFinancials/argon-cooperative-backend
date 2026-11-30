@@ -17,3 +17,7 @@ Dockerfile   text eol=lf
 *.yaml   text eol=lf
 *.json   text eol=lf
 deploy/motd/* text eol=lf
+# The VFD relay folder is copied by hand to the wallet server (INSTALL.md):
+# everything in it is read there. The binary is built, never committed.
+deploy/vfd-proxy/* text eol=lf
+deploy/vfd-proxy/vfd-proxy -text

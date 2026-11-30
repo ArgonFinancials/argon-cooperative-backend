@@ -10,7 +10,7 @@ What the cooperative holds instead is a signing key. That key is worth very
 little to anyone who steals it:
 
 - It works only from the cooperative's one address (54.85.168.60), because the
-  security group and nginx both refuse every other address.
+  security group and the relay's site in the web server (Caddy or nginx) both refuse every other address.
 - It opens only six calls (listed below), not the whole of VFD. Five of them
   read; one sends a transfer.
 - It is useless anywhere else. It is not VFD's credential, and VFD has never
@@ -40,7 +40,7 @@ It passes these six calls and nothing else:
 | `GET /transactions` | ask what became of a transfer |
 | `GET /account/enquiry` | the pool account's details |
 | `GET /account/transactions` | an account's history |
-| `GET /bank` | VFD's list of banks, for a member choosing their bank (added 2026-11-28) |
+| `GET /bank` | VFD's list of banks, for a member choosing their bank (added 2026-11-28; approved by the reviewer 2026-11-30: read-only, a public list, and without it the list would live in our code and drift) |
 
 **It never interprets, retries or decides.** Every rule about what a VFD answer
 means stays in the cooperative's code (`internal/vfd`), tested and with
@@ -112,34 +112,22 @@ VFD's token is never in the record. The record is kept for 90 days (logrotate).
 
 ## Installing (on the wallet's server, as root)
 
-Build the binary:
+Step by step, with the checks and the undo, in **`INSTALL.md`** beside this
+file. In short:
 
-```
-GOOS=linux GOARCH=amd64 go build -o deploy/vfd-proxy/vfd-proxy ./cmd/vfd-proxy
-```
-
-Copy the folder to the wallet's server.
-
-1. **DNS.** Point the relay's own name, for example `vfd-relay.example.com`, at
-   the wallet server.
-2. **Secrets.** Type each one in unseen. Nothing goes on a command line or into
-   shell history:
-
-   ```
-   sudo bash install.sh --set VFD_BASE_URL
-   sudo bash install.sh --set VFD_ACCESS_TOKEN
-   sudo bash install.sh --set PROXY_KEYS
-   ```
-
-   `PROXY_KEYS` is the key from `openssl rand -hex 32`. The same value goes in
-   the cooperative's `deploy.env` as `VFD_PROXY_KEY`.
-3. **Install.** Run `sudo bash install.sh --domain vfd-relay.example.com`.
-
-   It creates the `argon-vfd-proxy` user and unit, the logrotate file and the
-   nginx site, and it gets a Let's Encrypt certificate. It then reads back each
-   step. The relay must answer an unsigned call as `bad_signature`. Nginx must
-   refuse the wallet server's own address with 403, on a certificate that
-   verifies.
+1. **DNS.** Point the relay's own name at the wallet server.
+2. **Secrets**, each typed unseen (`install.sh --set VFD_BASE_URL`,
+   `VFD_ACCESS_TOKEN`, `PROXY_KEYS`). `PROXY_KEYS` is the key from
+   `openssl rand -hex 32`; the same value goes in the cooperative's
+   `deploy.env` as `VFD_PROXY_KEY`.
+3. **Install** with `--front caddy` or `--front nginx`, whichever already
+   holds the server's ports 80 and 443. The wallet server runs **Caddy**
+   (found 2026-11-30): the relay's site is a file of its own, which the
+   Caddyfile imports with one line its owner adds by hand. The script never
+   edits the Caddyfile, and Caddy checks the whole config before it reloads.
+   Each step is read back: the relay must answer an unsigned call as
+   `bad_signature`, and the door must refuse the wallet server's own address
+   with 403, on a certificate that verifies.
 4. **Security group.** Open TCP 8443 to `54.85.168.60/32` only.
 
 **Then, on the cooperative's server**, in `deploy.env`:
