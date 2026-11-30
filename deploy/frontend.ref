@@ -8,10 +8,18 @@
 # of what it carries. Moving it is reviewed and tested like any other change.
 #
 # One full 40-character commit id; lines starting with # are comments.
-# a54dbcf: the dispute screens (0042) and the report screens; the bank
-# warning on Withdraw, Me and the member page gated on the record's required
-# (b01658b), falling back to the contribution account for an older server;
-# vendored from b01658b, 2026-11-27. Its gate fails the same ten suites as
-# 8af6507 (a hydration warning on /approver, an unconfirmed update notice, and
-# eight on the demo build's screens): none added.
-a54dbcfba6f78d80c2f5f6840fce860a89859c65
+# 7277b89: the screens for corrections (0043), period close (0044), PIN reset,
+# phone change and officer requests (0045), and the bank picked from GET /banks
+# (0046); layout and copy. NEEDS 8caf592 OR LATER: sign-in now sends members to
+# the secretary for a forgotten PIN or a new number, true only with 0045 live.
+# Driven against dev on 8caf592 with real calls, 21/21 (2026-11-30). Its CI
+# green. Its gate (reverify, 2026-11-30T10-56-07Z, on the committed tree):
+# 27/30, unit tests 355/355. Failing: verify-visual 27 and verify-approver 26,
+# both the React #418 hydration warning on /approver already parked (the
+# second suite sees it only on some runs); verify-demo NO VERDICT in the full
+# run (a demo-role button not clickable within 30s; 15/15 twice alone,
+# unresolved, ~0.8 GB free memory during the run). No longer failing since
+# a54dbcf: verify-offline U2/U3 and the demo-screen suites (test faults,
+# fixed). RETIRED, not fixed: verify-hold.mjs (no screen opens the
+# press-and-hold gesture any more), so it is no longer counted.
+7277b8957556862025a9df7146bcd5e767fad4d6
