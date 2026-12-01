@@ -448,5 +448,21 @@ BEGIN
   END IF;
 END $$;
 
+-- 0049: ARGON'S STAFF. Accounts are the operator's (no grant writes one); the
+-- app records assignments and their endings, on a super admin's own PIN, and
+-- every staff read; it never edits or deletes a read, never prunes them.
+DO $$
+BEGIN
+  IF to_regclass('public.staff_accounts') IS NOT NULL THEN
+    GRANT SELECT ON staff_accounts, staff_assignments, staff_reads, society_staff, staff_reads_daily TO argon_app;
+    GRANT INSERT (staff_user, society_id, assigned_by, assigned_proof, reason) ON staff_assignments TO argon_app;
+    GRANT UPDATE (ended_at, ended_by, ended_proof, end_reason) ON staff_assignments TO argon_app;
+    GRANT INSERT (staff_user, society_id, member_id, endpoint) ON staff_reads TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_auth') THEN
+      GRANT SELECT ON staff_accounts TO argon_auth;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

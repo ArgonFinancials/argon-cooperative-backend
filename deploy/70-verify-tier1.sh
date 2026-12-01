@@ -742,6 +742,15 @@ if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.vfd_bank_lists
 probe req P105 argon_app '42501.*permission denied for table vfd_bank_lists' "app writes a bank list of its own"   "INSERT INTO vfd_bank_lists (bank_count) VALUES (1);"
 probe ctl K76 argon_app '' "control: the app reads the newest banks"   "SELECT count(*) FROM vfd_banks_current;"
 fi
+# 0049: staff accounts are the operator's; the read record is kept, unchanged.
+if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.staff_accounts') IS NOT NULL)::int" </dev/null) == 1 ]]; then
+probe req P106 argon_app '42501.*permission denied for table staff_accounts' "app makes a staff account of its own (a super admin making a second super admin)"   "INSERT INTO staff_accounts (user_id, email, super_admin, created_by, created_login, created_reason) VALUES ($U1, 'x@example.com', true, 'a', 'b', 'made by the app');"
+probe req P107 argon_app '42501.*permission denied for function operator_create_staff' "app calls the operator's staff creation"   "SELECT operator_create_staff('X', 'x@example.com', true, 'a', 'b', 'made by the app here');"
+probe req P108 argon_app '42501.*permission denied for table staff_accounts' "app ends a super admin itself"   "UPDATE staff_accounts SET ended_at = now() WHERE false;"
+probe req P109 argon_app '42501.*permission denied for (table staff_reads|function staff_reads_prune)' "app deletes or prunes the record of staff reads"   "DELETE FROM staff_reads WHERE false;"
+probe req P110 argon_app '42501.*permission denied for function staff_reads_prune' "app prunes the record of staff reads"   "SELECT staff_reads_prune();"
+probe ctl K77 argon_app '' "control: the app reads staff, assignments, reads and what officers see"   "SELECT count(*) FROM staff_accounts; SELECT count(*) FROM society_staff; SELECT count(*) FROM staff_reads_daily; SELECT staff_can_read($U1, $U1);"
+fi
 probe ctl K15 argon_app '' "control: app checks a session and reads an act's id (what its handlers need)" \
   "SELECT session_valid(repeat('a', 64)); SELECT id, kind, actor_user_id, at FROM credential_acts LIMIT 1;"
 # Finding 14's privilege half: the status is derived (0007), and the app has no

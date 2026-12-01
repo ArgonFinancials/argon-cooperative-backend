@@ -230,6 +230,8 @@ components:
         second officer confirming or rejecting it. period_close (0044): an
         officer proposing to close the books through a date;
         period_close_decision: a second officer confirming or rejecting it.
+        staff_assignment (0049): a super admin assigning a society to a staff
+        member; staff_unassignment: a super admin ending an assignment.
       enum: [ledger_batch, pin_change, member_reset, phone_change, lock_release,
              signatory_reset_request, signatory_phone_request, signatory_approval,
              guarantee, guarantee_withdrawal, approval_signature, approval_rejection,
@@ -237,7 +239,7 @@ components:
              withdrawal_request, enrolment_issue, member_register, payment_resolution, member_email,
              member_status, member_bank_account, bank_name_confirmation, dispute_correction,
              dispute_correction_decision, entry_correction, entry_correction_decision,
-             period_close, period_close_decision]
+             period_close, period_close_decision, staff_assignment, staff_unassignment]
 
     ProposePeriodClose:
       type: object
