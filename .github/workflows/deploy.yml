@@ -210,6 +210,13 @@ jobs:
       - name: VFD relay clock alert, every rule sabotaged
         if: matrix.suite == 'vfdproxy'
         run: bash test/ops/sabotage_vfd_relay_clock.sh
+      # A relay secret's shape is checked before it is written (2026-12-01).
+      - name: VFD relay install, a secret's shape (install.sh --set)
+        if: matrix.suite == 'vfdproxy'
+        run: bash test/ops/vfd_relay_install_test.sh
+      - name: VFD relay install, every rule sabotaged
+        if: matrix.suite == 'vfdproxy'
+        run: bash test/ops/sabotage_vfd_relay_install.sh
       # A changed number's old phone, not told, is told to a person (68, 0045).
       - name: Old phone not told alert (68-check-phone-notices.sh)
         if: matrix.suite == '0045'

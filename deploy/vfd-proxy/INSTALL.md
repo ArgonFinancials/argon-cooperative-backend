@@ -79,7 +79,12 @@ cd ~/vfd-proxy
 sudo bash install.sh --set VFD_BASE_URL
 ```
 
-Type it at the prompt; nothing is shown. An empty answer writes nothing.
+Type it at the prompt; nothing is shown. An empty answer writes nothing, and
+neither does a value of the wrong shape (a URL not https, or ending in `/`; a
+key not 64 lowercase hex characters; a token with a space or quotes): the
+script says what is wrong without showing the value. Once the relay is
+installed, every `--set` restarts it and checks it answers, because the relay
+reads its file only when it starts.
 
 **2. VFD's token.**
 

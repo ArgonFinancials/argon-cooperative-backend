@@ -25,6 +25,33 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 DOMAIN='' COOP_ADDR=54.85.168.60 PORT=8443 SET='' FRONT=''
+die() { echo "install.sh: $*" >&2; exit 1; }
+ok() { echo "  ok  $*"; }
+# What is wrong with a value for NAME, printed; nothing printed and status 1
+# when it is right. Never prints the value itself.
+value_wrong() {  # NAME VALUE
+  local k ks
+  case $1 in
+    VFD_BASE_URL)
+      [[ $2 =~ ^https://[^[:space:]/]+(/[^[:space:]]*)?$ ]] || { echo "VFD_BASE_URL must be https://… with no spaces"; return 0; }
+      [[ $2 != */ ]] || { echo "VFD_BASE_URL must not end in /"; return 0; } ;;
+    VFD_ACCESS_TOKEN)
+      [[ $2 =~ ^[^[:space:]\"\']+$ ]] || { echo "VFD_ACCESS_TOKEN must be the token alone: no spaces, no quotes, no 'Bearer '"; return 0; } ;;
+    PROXY_KEYS)
+      IFS=, read -ra ks <<<"$2"
+      ((${#ks[@]} >= 1 && ${#ks[@]} <= 2)) || { echo "PROXY_KEYS is one key, or two comma-separated while rotating"; return 0; }
+      for k in "${ks[@]}"; do
+        [[ $k =~ ^[0-9a-f]{64,}$ && $((${#k} % 2)) == 0 ]] || { echo "PROXY_KEYS: each key is 64 or more lowercase hex characters (openssl rand -hex 32); one given is ${#k} characters$([[ $k =~ ^[0-9a-f]*$ ]] || echo ", not all hex")"; return 0; }
+      done ;;
+  esac
+  return 1
+}
+# The relay answering on its own port as itself: an unsigned call refused by
+# it, marked as its own, before VFD is asked.
+relay_answers() {
+  curl -s -o /dev/null -D - http://127.0.0.1:8095/account/enquiry | tr -d '\r' | grep -qi '^x-argon-proxy: bad_signature'
+}
+[[ ${1-} == --check-value ]] && { value_wrong "$2" "$3"; exit $?; }  # tests only: never writes, never needs root
 while (($#)); do case $1 in
   --front) FRONT=$2; shift 2 ;;
   --domain) DOMAIN=$2; shift 2 ;;
@@ -33,8 +60,6 @@ while (($#)); do case $1 in
   --set) SET=$2; shift 2 ;;
   *) echo "unknown argument: $1" >&2; exit 2 ;;
 esac; done
-die() { echo "install.sh: $*" >&2; exit 1; }
-ok() { echo "  ok  $*"; }
 [[ $(id -u) == 0 ]] || die "run as root (sudo)"
 
 ENVF=/etc/argon-vfd-proxy/proxy.env
@@ -49,13 +74,30 @@ if [[ -n $SET ]]; then
   [[ $SET =~ ^(VFD_ACCESS_TOKEN|PROXY_KEYS|VFD_BASE_URL)$ ]] || die "--set takes VFD_ACCESS_TOKEN, PROXY_KEYS or VFD_BASE_URL"
   IFS= read -rs -p "$SET (not shown): " value; echo
   [[ -n $value && $value != *$'\n'* ]] || die "empty; nothing changed"
+  # The shape of each value, before it is written: a mangled paste is refused
+  # here, not found later as a relay that refuses every call (2026-12-01: a
+  # 20-character key was written once, on the cooperative's side).
+  why=$(value_wrong "$SET" "$value") && { unset value; die "$why; nothing changed"; }
   tmp=$(mktemp /etc/argon-vfd-proxy/.proxy.env.XXXXXX)
   chmod 0600 "$tmp"
   grep -v "^$SET=" "$ENVF" > "$tmp" || true
   printf '%s=%s\n' "$SET" "$value" >> "$tmp"
   unset value
   mv "$tmp" "$ENVF"
-  ok "$SET set in $ENVF (0600 root); restart: systemctl restart argon-vfd-proxy"
+  ok "$SET set in $ENVF (0600 root)"
+  # The relay reads its file only when it starts. A new key written without a
+  # restart left it checking the old one, refusing every call as
+  # bad_signature with no sign it was stale (2026-12-01). So a running relay
+  # is restarted here, and read back: active, and answering as itself.
+  if systemctl is-active --quiet argon-vfd-proxy; then
+    systemctl restart argon-vfd-proxy
+    sleep 2
+    systemctl is-active --quiet argon-vfd-proxy || die "argon-vfd-proxy did not stay up after the restart: journalctl -u argon-vfd-proxy -n 30"
+    relay_answers || die "argon-vfd-proxy restarted but is not answering on 127.0.0.1:8095 as itself"
+    ok "argon-vfd-proxy restarted: it now uses the new $SET"
+  else
+    ok "argon-vfd-proxy is not running: the new $SET takes effect when it is installed or started"
+  fi
   exit 0
 fi
 
@@ -91,8 +133,7 @@ sleep 2
 systemctl is-active --quiet argon-vfd-proxy || die "argon-vfd-proxy did not stay up: journalctl -u argon-vfd-proxy -n 30"
 # Up means answering, and answering as the relay: an unsigned call is refused
 # by it, marked as its own, before VFD is asked.
-hdr=$(curl -s -o /dev/null -D - http://127.0.0.1:8095/account/enquiry | tr -d '\r')
-grep -qi '^x-argon-proxy: bad_signature' <<<"$hdr" || die "the relay is not answering on 127.0.0.1:8095 as itself"
+relay_answers || die "the relay is not answering on 127.0.0.1:8095 as itself"
 ok "argon-vfd-proxy active, refusing an unsigned call as its own"
 
 # Applied means confirmed: this server is not the cooperative, so the door
