@@ -741,6 +741,28 @@ VFD_PROXY_KEY=...                                  # openssl rand -hex 32; the s
 # NO VFD_ACCESS_TOKEN: 30-install-api.sh refuses both together.
 ```
 
+The key is the one secret typed on this side. Type it at a hidden prompt, in
+bash (`sudo sh -c 'read -s ...'` fails: sh has no `-s`). A value that is not
+64 hex characters is refused and nothing is written (2026-12-01: a mangled
+paste wrote a 20-character value):
+
+```bash
+sudo bash -c 'read -rsp "VFD_PROXY_KEY: " K; echo
+  [[ $K =~ ^[0-9a-f]{64}$ ]] || { echo "not 64 hex characters: nothing written" >&2; exit 1; }
+  sed -i "/^VFD_PROXY_KEY=/d" /etc/argon/deploy.env
+  printf "VFD_PROXY_KEY=%s\n" "$K" >> /etc/argon/deploy.env'
+clear
+```
+
+Then confirm both servers hold the same key, without showing it: the first
+16 characters of its SHA-256 must match on each.
+
+```bash
+sudo awk '/^VFD_PROXY_KEY=/{printf "%s", substr($0,index($0,"=")+1)}' /etc/argon/deploy.env | sha256sum | cut -c1-16
+# on the wallet server:
+sudo awk '/^PROXY_KEYS=/{printf "%s", substr($0,index($0,"=")+1)}' /etc/argon-vfd-proxy/proxy.env | sha256sum | cut -c1-16
+```
+
 ### The VFD relay (decided 2026-11-28; `deploy/vfd-proxy/README.md`)
 
 VFD accepts calls only from the wallet's server address. The cooperative's calls therefore go through a relay on that server: `cmd/vfd-proxy`, built and tested in this repository, and installed there as its own service under its own user.

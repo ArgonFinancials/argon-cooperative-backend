@@ -62,7 +62,10 @@ fi
 [[ $FRONT == caddy || $FRONT == nginx ]] || die "--front caddy or --front nginx is required: whichever already serves this server's ports 80 and 443 (sudo ss -ltnp | grep -E ':(80|443)\\b')"
 [[ $DOMAIN =~ ^[A-Za-z0-9.-]+$ ]] || die "--domain is required: the relay's own DNS name, pointing at this server"
 [[ $COOP_ADDR =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && $PORT =~ ^[0-9]+$ ]] || die "--coop-addr is one IPv4 address and --port a number"
-[[ -x $HERE/vfd-proxy ]] || die "no vfd-proxy binary beside install.sh (go build -o vfd-proxy ./cmd/vfd-proxy, GOOS=linux)"
+# Present is enough: it is installed with mode 0755 below. scp does not keep
+# the execute bit, and a check on -x sent the installer looking for a file
+# that was plainly there (2026-12-01).
+[[ -f $HERE/vfd-proxy ]] || die "no vfd-proxy file beside install.sh in $HERE (build it: GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o deploy/vfd-proxy/vfd-proxy ./cmd/vfd-proxy)"
 if [[ $FRONT == nginx ]]; then
   command -v nginx >/dev/null || die "nginx is not installed"
   command -v certbot >/dev/null || die "certbot is not installed (apt-get install certbot)"
@@ -128,9 +131,20 @@ if [[ $FRONT == caddy ]]; then
   caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile --validate >/dev/null \
     || die "Caddy refuses the config with the relay's site in it (above). Caddy was NOT reloaded; the wallet runs on as it was. Remove the import line to go back."
   ok "Caddy accepts the whole config"
-  systemctl reload caddy || die "systemctl reload caddy failed: Caddy keeps the config it had. journalctl -u caddy -n 30"
+  # Through Caddy's admin port, as the unit's ExecReload does, but not through
+  # systemd: on the wallet server (2026-12-01) `systemctl reload caddy` failed
+  # with 226/NAMESPACE, because the running Caddy's private /tmp had been
+  # removed, and every reload by anyone fails the same way until Caddy is
+  # restarted. The running Caddy loads the new config or refuses it and keeps
+  # the old one; nothing restarts, no connection drops.
+  caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile \
+    || die "Caddy refused the reload (above) and keeps the config it had; the wallet runs on as it was. Remove the import line to go back."
   systemctl is-active --quiet caddy || die "caddy is not active after the reload: journalctl -u caddy -n 30"
-  ok "Caddy reloaded and active"
+  ok "Caddy reloaded through its admin port, and active"
+  if ! systemctl reload caddy 2>/dev/null; then
+    echo "  NOTE  systemctl reload caddy fails on this server (journalctl -u caddy -n 5: 226/NAMESPACE means Caddy's private /tmp is gone)."
+    echo "        Not the relay's doing, and not needed here. Restart Caddy once, at a quiet time, so reloads work for everyone again."
+  fi
   door_refuses_here 40
   ok "Caddy serves $DOMAIN:$PORT with a valid certificate and refuses every address but $COOP_ADDR"
   echo

@@ -108,6 +108,8 @@ sudo bash install.sh --set PROXY_KEYS
 The cooperative's server needs **the same key** (it goes in its `deploy.env`
 as `VFD_PROXY_KEY`). Pass it over the channel you already use for passwords,
 then clear your terminal. This key is the only secret that leaves this server.
+The cooperative types it at a hidden prompt there and checks that both
+servers hold the same key (`deploy/README.md`, "The wallet: the system that pays").
 
 **4. Install the relay.** Use your DNS name. With Caddy:
 
@@ -140,9 +142,15 @@ certificate (up to two minutes) and checks the door:
 
 ```
   ok  Caddy accepts the whole config
-  ok  Caddy reloaded and active
+  ok  Caddy reloaded through its admin port, and active
   ok  Caddy serves vfd-relay.example.com:8443 with a valid certificate and refuses every address but 54.85.168.60
 ```
+
+The reload goes through Caddy's admin port (`caddy reload`), as the unit's
+own reload does, but not through systemd. On the wallet server
+`systemctl reload caddy` failed with `226/NAMESPACE`: the running Caddy's
+private `/tmp` had been removed, so every reload through systemd fails until
+Caddy is restarted once. The script says so if it finds that.
 
 With nginx, step 4 does everything in one run (site, certificate, checks),
 and step 5 doesn't apply.
