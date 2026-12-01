@@ -294,6 +294,10 @@ func (w *worker) sendNew(ctx context.Context, r *Round) error {
 		 WHERE NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM withdrawal_hold_releases rl WHERE rl.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.hold_id = h.id)
+		   -- 0048: a payout waits until its society's own VFD account is
+		   -- recorded (none of its money is in the pool before); the officers
+		   -- see why on wallet_exceptions, and the database refuses it anyway.
+		   AND EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL)
 		   AND ($1 = '' OR h.society_id::text = $1)
 		 ORDER BY h.held_at`, w.cfg.Society)
 	if err != nil {

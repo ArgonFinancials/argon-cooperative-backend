@@ -715,3 +715,23 @@ func TestWalletWorker21_VFDsBankListIsTakenWholeAndOnlyWhenOld(t *testing.T) {
 		t.Fatalf("TAKEN AGAIN — a list minutes old: %d banks kept (%v), VFD asked %d times in all; want it served as kept, VFD not asked", n, err, f.count("/bank"))
 	}
 }
+
+// 0048 (2026-12-01): a society whose own VFD account is not recorded has no
+// money in the pool; its approved hold waits, the round goes on, and once the
+// account is recorded the same hold is paid.
+func TestWalletWorker22_ASocietyWithNoVFDAccountIsNotPaidUntilItHasOne(t *testing.T) {
+	w := newUnopenedWalletWorld(t)
+	hold := w.lastSignatureHold(t)
+	f := newSwitchVFD(t, okModes)
+	tick(t, walletWorkerFor(t, w.c.s.id, f.srv.URL))
+	if p := paymentOf(t, hold); p.transfer != "" || f.count("/transfer") != 0 {
+		t.Fatalf("PAID FROM THE POOL FOR AN UNOPENED SOCIETY — %+v, %d sends; none of its money is in the pool until its VFD account is recorded", p, f.count("/transfer"))
+	}
+	w.socAcct = vfdNumber()
+	_, err := recordSocietyAccount(w.c.s.id, w.socAcct, opName, opHost, socAcctReason)
+	fixture(t, err, "the society's VFD account, recorded after the hold")
+	tick(t, walletWorkerFor(t, w.c.s.id, f.srv.URL))
+	if p := paymentOf(t, hold); p.outcome != "paid" {
+		t.Fatalf("STILL WAITING — the society's account is recorded and the hold is %+v; want it paid as any other", p)
+	}
+}

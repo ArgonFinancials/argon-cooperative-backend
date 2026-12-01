@@ -17,6 +17,7 @@ declare -gA TARGET_OF=()
 declare -gA SVC_TARGET_OF=(
   [send_00_waits]='TestWalletWorker01_VFDs00ToTheSendIsThePaymentFromThePool'
   [pays_officer_holds]='TestWalletWorker02_AnOfficersHoldIsNotTheSystemsToPay'
+  [pays_unopened_society]='TestWalletWorker22_ASocietyWithNoVFDAccountIsNotPaidUntilItHasOne'
   [no_enquiry]='TestWalletWorker03_NoTransferBeforeVFDConfirmsTheAccount'
   [refused_released]='TestWalletWorker04_ARefusedSendIsHeldNotReleased'
   [resend_unknown]='TestWalletWorker05_ATimeoutIsAskedAboutNeverResentAndPaidOnZeroZero'

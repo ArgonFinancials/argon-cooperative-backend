@@ -5,6 +5,7 @@
 // cannot drift), with one break per run (ARGON_TEST_WALLET_FAKE=<break>):
 //
 //	pays_officer_holds          pays a hold an officer authorised by hand
+//	pays_unopened_society       pays a hold in a society whose VFD account is not recorded (0048)
 //	no_enquiry                  sends without VFD confirming the member's account
 //	send_00_waits               VFD's 00 to the send not taken as the payment
 //	refused_released            a refused send released at once (VFD had sent 3 of 32 of those)
@@ -259,8 +260,12 @@ func (w *refWallet) sendNew(ctx context.Context, r *wallet.Round) error {
 		 WHERE NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM withdrawal_hold_releases rl WHERE rl.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.hold_id = h.id)
+		   -- 0048: a payout waits until its society's own VFD account is
+		   -- recorded (none of its money is in the pool before); the officers
+		   -- see why on wallet_exceptions, and the database refuses it anyway.
+		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))
 		   AND ($1 = '' OR h.society_id::text = $1)
-		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds")
+		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society")
 	if err != nil {
 		return fmt.Errorf("wallet: the holds to pay: %w", err)
 	}

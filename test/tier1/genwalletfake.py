@@ -157,6 +157,8 @@ BREAKS = [
 	}"""),
  ('banks_taken_every_time', """SELECT EXISTS (SELECT 1 FROM vfd_bank_lists WHERE taken_at > now() - make_interval(secs => $1))`, w.cfg.BanksEvery.Seconds()).Scan(&fresh)""",
   """SELECT EXISTS (SELECT 1 FROM vfd_bank_lists WHERE taken_at > now() - make_interval(secs => $1)) AND NOT $2`, w.cfg.BanksEvery.Seconds(), w.brk == "banks_taken_every_time").Scan(&fresh)"""),
+ ('pays_unopened_society', '''		   AND EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL)\n''',
+  '''		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))\n'''),
  ('rematch_skipped', '''	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {''',
   '''	if w.brk == "rematch_skipped" {
 		return r, w.sweep(ctx, &r)
@@ -170,7 +172,7 @@ for name, o, n in BREAKS:
 # Query argument changes the breaks need.
 o = '''		 ORDER BY h.held_at`, w.cfg.Society)'''
 assert src.count(o) == 1
-src = src.replace(o, '''		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds")''')
+src = src.replace(o, '''		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society")''')
 o = '''		   AND ($5 = '' OR h.society_id::text = $5)
 		 ORDER BY s.at`, w.cfg.FirstAsk.Seconds(), w.cfg.AskEvery.Seconds(), w.cfg.LateAfter.Seconds(), w.cfg.LateAskEvery.Seconds(), w.cfg.Society)'''
 assert src.count(o) == 1
@@ -184,6 +186,7 @@ hdr = '''//go:build tier1
 // cannot drift), with one break per run (ARGON_TEST_WALLET_FAKE=<break>):
 //
 //	pays_officer_holds          pays a hold an officer authorised by hand
+//	pays_unopened_society       pays a hold in a society whose VFD account is not recorded (0048)
 //	no_enquiry                  sends without VFD confirming the member's account
 //	send_00_waits               VFD's 00 to the send not taken as the payment
 //	refused_released            a refused send released at once (VFD had sent 3 of 32 of those)
