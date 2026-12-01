@@ -29,15 +29,31 @@ BIN="${DEMO_PINGEN:-$W/argon-api$EXE}"
 if [[ -z ${DEMO_PINGEN:-} ]]; then
   (cd "$REPO_DIR" && go build -o "$BIN" ./cmd/api) || die "cannot build argon-api"
 fi
-port=$((20000 + RANDOM % 20000))
 url() { printf 'postgres://%s:%s@%s:%s/%s?sslmode=disable' "$1" "$(urlenc "$2")" "${PGHOST:-127.0.0.1}" "${PGPORT:-5432}" "$db"; }
-DATABASE_URL=$(url argon_app "$ARGON_APP_PASSWORD") AUTH_DATABASE_URL=$(url argon_auth "$ARGON_AUTH_PASSWORD") \
-  AUTH_CODE_KEY=$(openssl rand -hex 32) ARGON_CSRF_KEY=$(openssl rand -hex 32) PORT=$port ENV=test \
-  ARGON_SMS=refusing ARGON_VFD_WEBHOOK=off ARGON_EMAIL=off "$BIN" >"$W/api.log" 2>&1 &
-api_pid=$!
-API="http://127.0.0.1:$port"
-for _ in $(seq 1 50); do curl -fsS "$API/healthz" >/dev/null 2>&1 && break; sleep 0.2; done
-curl -fsS "$API/healthz" >/dev/null 2>&1 || { tail -5 "$W/api.log"; die "the API did not start"; }
+# A random port can be taken (CI, 2026-12-01: "bind: address already in use"
+# on d009814). A port something already answers on is skipped, never used:
+# its /healthz would be another server's. An API that loses the bind anyway
+# is started again on another port; up to five ports.
+api_pid=
+for _ in 1 2 3 4 5; do
+  port=$((20000 + RANDOM % 20000))
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && continue
+  DATABASE_URL=$(url argon_app "$ARGON_APP_PASSWORD") AUTH_DATABASE_URL=$(url argon_auth "$ARGON_AUTH_PASSWORD") \
+    AUTH_CODE_KEY=$(openssl rand -hex 32) ARGON_CSRF_KEY=$(openssl rand -hex 32) PORT=$port ENV=test \
+    ARGON_SMS=refusing ARGON_VFD_WEBHOOK=off ARGON_EMAIL=off "$BIN" >"$W/api.log" 2>&1 &
+  api_pid=$!
+  API="http://127.0.0.1:$port"
+  for _ in $(seq 1 50); do
+    kill -0 "$api_pid" 2>/dev/null || break
+    curl -fsS "$API/healthz" >/dev/null 2>&1 && break
+    sleep 0.2
+  done
+  # Up means OUR process alive and answering, not merely something answering.
+  kill -0 "$api_pid" 2>/dev/null && curl -fsS "$API/healthz" >/dev/null 2>&1 && break
+  grep -q 'address already in use' "$W/api.log" || { tail -5 "$W/api.log"; die "the API did not start"; }
+  echo "  (port $port was taken; another)"; api_pid=
+done
+[[ -n $api_pid ]] || { tail -5 "$W/api.log"; die "the API did not start on any of five ports"; }
 
 T=""; RED=(); P=0
 red()  { echo "  RED  $T — $*"; RED+=("${T%% *}"); }
