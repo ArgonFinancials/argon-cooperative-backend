@@ -8,18 +8,19 @@
 # of what it carries. Moving it is reviewed and tested like any other change.
 #
 # One full 40-character commit id; lines starting with # are comments.
-# 7277b89: the screens for corrections (0043), period close (0044), PIN reset,
-# phone change and officer requests (0045), and the bank picked from GET /banks
-# (0046); layout and copy. NEEDS 8caf592 OR LATER: sign-in now sends members to
-# the secretary for a forgotten PIN or a new number, true only with 0045 live.
-# Driven against dev on 8caf592 with real calls, 21/21 (2026-11-30). Its CI
-# green. Its gate (reverify, 2026-11-30T10-56-07Z, on the committed tree):
-# 27/30, unit tests 355/355. Failing: verify-visual 27 and verify-approver 26,
-# both the React #418 hydration warning on /approver already parked (the
-# second suite sees it only on some runs); verify-demo NO VERDICT in the full
-# run (a demo-role button not clickable within 30s; 15/15 twice alone,
-# unresolved, ~0.8 GB free memory during the run). No longer failing since
-# a54dbcf: verify-offline U2/U3 and the demo-screen suites (test faults,
-# fixed). RETIRED, not fixed: verify-hold.mjs (no screen opens the
-# press-and-hold gesture any more), so it is no longer counted.
-7277b8957556862025a9df7146bcd5e767fad4d6
+# 2f46122: the 0047 screens on top of 7277b89. An officer who signs nothing
+# goes the secretary-alone way; a signatory or the secretary goes by officer
+# request, and a 409 officer_needs_two (someone who signs in another society)
+# switches the card to that route, keeping what was typed; the raiser sees no
+# Approve, and a 403 raiser_cannot_approve says why; the phone form says "You
+# are recording that this member is with you." before the PIN. Spec vendored
+# from ce363b3. NEEDS ce363b3 OR LATER (0047). Driven against dev on ce363b3
+# with real calls, 20/20 (2026-12-01): the 409 switch on a cross-society
+# signatory, and the raiser refused by the server. Its CI green. Its gate
+# (2026-12-01T09-08-32-929Z, the same tree): 25/30, unit tests 358/358.
+# Failing: verify-approver and verify-visual, the parked React #418 on
+# /approver; verify-branch and verify-console NO VERDICT (a /admin page load
+# timed out at 30 s) and verify-offline 25/26 (#16) in the full run, all three
+# passing alone on the same build (16/16, 18/18, 26/26). Unresolved, recorded
+# as such: probably the machine (0.4-1 GB free). None touches these screens.
+2f4612254cda4c04c72cbe8a0d0be798b285723c
