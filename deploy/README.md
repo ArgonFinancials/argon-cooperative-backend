@@ -19,7 +19,7 @@ server with `ARGON_HOST=1`), or `host` (a native server install).
 | `40-migrate.sh` | all | Migrate as argon_migrator, then `sql/grants.sql`. Host: backup first, `--confirm`. |
 | `50-backup.sh` | all | pg_dump + same-snapshot manifest → `BACKUP_STORE`, read back and checksummed. |
 | `60-restore.sh` | all | `--drill`: restore to scratch, compare manifest, run Tier 1 probe, drop. `--into DB --confirm`: real recovery. |
-| `44-staff.sh` | server | Creates and ends Argon's staff accounts (0049): never in the app. `list` says how many super admins there are; ending one that would leave fewer than two is refused. |
+| `44-staff.sh` | server | Creates and ends Argon's staff accounts (0049): never in the app. `list` says how many super admins there are; ending one that would leave fewer than two is refused. `code` emails a staff account the one-time code that sets its PIN (0050; `--reset` clears a forgotten one first): needs `ARGON_EMAIL=ses`. |
 | `46-create-society.sh` | server | Founds a society on its founding resolution (0023): the three quorums, the standard chart, a head office. Refuses while `BACKUP_STORE` is not `s3://` or the newest passing drill is over 8 days old. |
 | `47-founding-officer.sh` | server | Appoints a founding officer on the founding resolution (0027) while the society is a prospect, draws their enrolment code with the API image, and prints the slip once. A rerun never reprints; `--reissue` voids and replaces. |
 | `70-verify-tier1.sh` | all | Tries to break the Tier 1 constraints in a scratch DB; exit 1 if any holds only on paper. |

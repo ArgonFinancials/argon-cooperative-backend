@@ -464,5 +464,15 @@ BEGIN
   END IF;
 END $$;
 
+-- 0050: STAFF SIGN IN. The auth service sends a new device's code to a staff
+-- account's email and records what came of it; nobody but the operator
+-- issues a staff code or clears a staff PIN (no grant reaches either).
+DO $$
+BEGIN
+  IF to_regclass('public.staff_pin_resets') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_auth') THEN
+    GRANT INSERT (staff_user, auth_code_id, kind, sent_to, outcome, provider_id, detail) ON email_sends TO argon_auth;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

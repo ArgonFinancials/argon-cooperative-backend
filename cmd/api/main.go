@@ -57,6 +57,12 @@ func main() {
 		os.Exit(runVFDLookup(os.Args[2:]))
 	}
 
+	// The operator's one-shot (deploy/44-staff.sh code, 0050): a staff
+	// account's enrolment code, emailed; the code on stdin, never an argument.
+	if len(os.Args) == 2 && os.Args[1] == "staff-code-email" {
+		os.Exit(runStaffCodeEmail())
+	}
+
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	// The wallet worker (stage 3): its own process, as argon_wallet. Sends the
@@ -130,6 +136,7 @@ func main() {
 			Notify:  auth.LogNotifier{Log: log},
 			CodeKey: cfg.AuthCodeKey,
 			Argon:   auth.ServerArgon,
+			Email:   deps.Email, // staff accounts' new-device codes (0050); nil when ARGON_EMAIL=off
 		})
 		if err != nil {
 			log.Error("auth service", "err", err)

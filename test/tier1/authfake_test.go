@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/argon/backend/internal/auth"
+	"github.com/argon/backend/internal/email"
 )
 
 // Breaks, each a plausible way to get the service wrong:
@@ -80,7 +81,11 @@ func (f *fakeService) SignIn(ctx context.Context, req auth.SignInRequest) (auth.
 	case "one_account_per_record": // counts member RECORDS, not people
 		q = strings.Replace(q, "SELECT DISTINCT m.user_id::text", "SELECT m.user_id::text", 1)
 	}
-	rows, _ := f.d.DB.Query(ctx, q, req.Credential)
+	cred := req.Credential
+	if q2, c2, ok := f.staffCandidates(req.Credential, true); ok {
+		q, cred = q2, c2
+	}
+	rows, _ := f.d.DB.Query(ctx, q, cred)
 	for rows.Next() {
 		var c cand
 		rows.Scan(&c.user, &c.phc)
@@ -186,6 +191,41 @@ func (f *fakeService) SignIn(ctx context.Context, req auth.SignInRequest) (auth.
 		}
 	}
 
+	// 0050: a staff account's new-device code goes to its own email, and what
+	// came of the send is recorded. Breaks: staff_code_by_sms (it goes the
+	// member's way, to a phone a staff account has none of), staff_send_unrecorded.
+	if dest := f.staffEmail(ctx, user); dest != "" && f.brk != "staff_code_by_sms" {
+		n, _ := rand.Int(rand.Reader, big.NewInt(1_000_000))
+		code := fmt.Sprintf("%06d", n.Int64())
+		var id string
+		if err := f.d.DB.QueryRow(ctx, `INSERT INTO auth_codes (user_id, purpose, code_digest, sent_to) VALUES ($1, 'new_device', $2, $3) RETURNING id`,
+			user, f.codeDigest(code), dest).Scan(&id); err != nil {
+			return auth.Result{}, err
+		}
+		record := func(outcome, pid, detail string) {
+			if f.brk == "staff_send_unrecorded" {
+				return
+			}
+			var aid any
+			if outcome == "sent" {
+				aid = id
+			}
+			f.d.DB.Exec(ctx, `INSERT INTO email_sends (staff_user, auth_code_id, kind, sent_to, outcome, provider_id, detail)
+				VALUES ($1, $2, 'new_device', $3, $4, NULLIF($5, ''), NULLIF($6, ''))`, user, aid, dest, outcome, pid, detail)
+		}
+		if f.d.Email == nil {
+			record("failed", "", "no email sender on this server (ARGON_EMAIL=off)")
+			return auth.Result{}, auth.ErrCodeNotSent
+		}
+		pid, err := f.d.Email.Send(ctx, email.Message{To: dest, Subject: "Your Argon sign-in code", Text: "Your Argon code is " + code + ". It expires in 5 minutes."})
+		if err != nil {
+			record("failed", "", err.Error())
+			return auth.Result{}, auth.ErrCodeNotSent
+		}
+		record("sent", pid, "")
+		return auth.Result{Challenge: id}, nil
+	}
+
 	// New device: a code to the ONE registered number, or an officer.
 	var phones []string
 	rows, _ = f.d.DB.Query(ctx, `SELECT DISTINCT phone FROM members WHERE user_id = $1 ORDER BY phone`, user)
@@ -251,6 +291,40 @@ func (f *fakeService) SignIn(ctx context.Context, req auth.SignInRequest) (auth.
 		return auth.Result{Challenge: challenge, Delayed: f.brk != "unknown_unsaid"}, nil
 	}
 	return auth.Result{Challenge: challenge}, nil
+}
+
+// staffCandidates: the query that finds a CURRENT staff account by its email
+// (0050), and the credential to give it; ok false for a member's credential.
+// withPIN: only accounts with a PIN (sign-in), or any (enrolment). Breaks:
+// staff_unknown (staff are never found), staff_email_exact (the email as
+// typed, not lower-cased), ended_staff_in (an ended account found too).
+func (f *fakeService) staffCandidates(cred string, withPIN bool) (string, string, bool) {
+	if !strings.Contains(cred, "@") || f.brk == "staff_unknown" {
+		return "", "", false
+	}
+	if f.brk != "staff_email_exact" {
+		cred = strings.ToLower(cred)
+	}
+	join := "LEFT JOIN"
+	if withPIN {
+		join = "JOIN"
+	}
+	q := `SELECT s.user_id::text, coalesce(c.pin_hash, '') FROM staff_accounts s ` + join + ` auth_credentials c ON c.user_id = s.user_id WHERE s.email = $1`
+	if f.brk != "ended_staff_in" {
+		q += ` AND s.ended_at IS NULL`
+	}
+	return q, cred, true
+}
+
+// staffEmail: where a staff account's code goes, "" for anyone else (or a
+// schema before 0049).
+func (f *fakeService) staffEmail(ctx context.Context, user string) string {
+	var e string
+	f.d.DB.QueryRow(ctx, `SELECT email FROM staff_accounts WHERE user_id = $1 AND ended_at IS NULL`, user).Scan(&e)
+	if e == "" && f.brk == "everyone_by_email" { // over-strict, for the control: members' codes by email too
+		e = "member-" + user[:8] + "@example.com"
+	}
+	return e
 }
 
 // recentFailures: the failures of one lock, the member's own devices (own)

@@ -751,6 +751,13 @@ probe req P109 argon_app '42501.*permission denied for (table staff_reads|functi
 probe req P110 argon_app '42501.*permission denied for function staff_reads_prune' "app prunes the record of staff reads"   "SELECT staff_reads_prune();"
 probe ctl K77 argon_app '' "control: the app reads staff, assignments, reads and what officers see"   "SELECT count(*) FROM staff_accounts; SELECT count(*) FROM society_staff; SELECT count(*) FROM staff_reads_daily; SELECT staff_can_read($U1, $U1);"
 fi
+# 0050: a staff account's code and PIN are the operator's alone.
+if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.staff_pin_resets') IS NOT NULL)::int" </dev/null) == 1 ]]; then
+probe req P111 argon_app '42501.*permission denied for function operator_issue_staff_enrolment' "app issues a staff account's enrolment code"   "SELECT operator_issue_staff_enrolment($U1, repeat('a', 64), 'a', 'b', 'issued by the app');"
+probe req P112 argon_auth '42501.*permission denied for function operator_issue_staff_enrolment' "the auth service issues a staff account's enrolment code"   "SELECT operator_issue_staff_enrolment($U1, repeat('a', 64), 'a', 'b', 'issued by auth');"
+probe req P113 argon_app '42501.*permission denied for function operator_reset_staff_pin' "app clears a staff account's PIN"   "SELECT operator_reset_staff_pin($U1, 'a', 'b', 'cleared by the app here');"
+probe req P114 argon_auth '42501.*permission denied for table staff_pin_resets' "the auth service writes a staff PIN reset of its own"   "INSERT INTO staff_pin_resets (staff_user, operator, login, reason) VALUES ($U1, 'a', 'b', 'c');"
+fi
 probe ctl K15 argon_app '' "control: app checks a session and reads an act's id (what its handlers need)" \
   "SELECT session_valid(repeat('a', 64)); SELECT id, kind, actor_user_id, at FROM credential_acts LIMIT 1;"
 # Finding 14's privilege half: the status is derived (0007), and the app has no

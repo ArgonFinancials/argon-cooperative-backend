@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/argon2"
+
+	"github.com/argon/backend/internal/email"
 )
 
 type service struct {
@@ -110,9 +112,18 @@ type candidate struct{ user, pinHash string }
 // with their PIN hash, "" when they have never had one. D-21: exactly one, or
 // nobody is signed in. Shared by SignIn and Enrol.
 func (s *service) candidates(ctx context.Context, cred string) ([]candidate, error) {
-	rows, err := s.d.DB.Query(ctx, `SELECT DISTINCT m.user_id::text, coalesce(c.pin_hash, '')
+	q := `SELECT DISTINCT m.user_id::text, coalesce(c.pin_hash, '')
 		FROM members m LEFT JOIN auth_credentials c ON c.user_id = m.user_id
-		WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1)`, cred)
+		WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1)`
+	// A STAFF account signs in by its own email (0050), while it is current.
+	// No member number or phone holds an @, so the two never name each other.
+	if strings.Contains(cred, "@") {
+		cred = strings.ToLower(cred)
+		q = `SELECT s.user_id::text, coalesce(c.pin_hash, '')
+			FROM staff_accounts s LEFT JOIN auth_credentials c ON c.user_id = s.user_id
+			WHERE s.email = $1 AND s.ended_at IS NULL`
+	}
+	rows, err := s.d.DB.Query(ctx, q, cred)
 	if err != nil {
 		return nil, err
 	}
@@ -262,6 +273,10 @@ func (s *service) signInOne(ctx context.Context, c candidate, credDigest string,
 		}
 		return Result{}, err
 	}
+	// A staff account's code goes to its own email (0050), never by SMS.
+	if strings.Contains(*dest, "@") {
+		return s.emailCode(ctx, c.user, challenge, *dest, code)
+	}
 	sent, err := s.d.SMS.Send(ctx, *dest, "Your Argon code is "+code+". It expires in 5 minutes. Nobody from Argon will ask you for it.")
 	if err != nil {
 		return Result{}, err // a sender that cannot send at all: the refusing one
@@ -279,6 +294,40 @@ func (s *service) signInOne(ctx context.Context, c candidate, credDigest string,
 		return Result{}, ErrCodeNotSent // certainly not on its way: try again
 	case SendUnknown:
 		return Result{Challenge: challenge, Delayed: true}, nil // may be on its way
+	}
+	return Result{Challenge: challenge}, nil
+}
+
+// emailCode: a staff account's new-device code, by email, and what came of it
+// recorded (email_sends, never the code). Not sent, for any reason: the
+// caller is told it did not go, and nothing counts against the person.
+func (s *service) emailCode(ctx context.Context, user, challenge, to, code string) (Result, error) {
+	record := func(outcome, providerID, detail string) error {
+		var aid any
+		if outcome == "sent" {
+			aid = challenge
+		}
+		_, err := s.d.DB.Exec(ctx, `INSERT INTO email_sends (staff_user, auth_code_id, kind, sent_to, outcome, provider_id, detail)
+			VALUES ($1, $2, 'new_device', $3, $4, NULLIF($5, ''), NULLIF($6, ''))`, user, aid, to, outcome, providerID, detail)
+		return err
+	}
+	if s.d.Email == nil {
+		if err := record("failed", "", "no email sender on this server (ARGON_EMAIL=off)"); err != nil {
+			return Result{}, err
+		}
+		return Result{}, ErrCodeNotSent
+	}
+	id, err := s.d.Email.Send(ctx, email.Message{To: to, Subject: "Your Argon sign-in code",
+		Text: "Your Argon code is " + code + ". It expires in 5 minutes. Nobody from Argon will ask you for it.\n\n" +
+			"If you did not just sign in to Argon, tell your super admin today."})
+	if err != nil {
+		if rerr := record("failed", "", err.Error()); rerr != nil {
+			return Result{}, rerr
+		}
+		return Result{}, ErrCodeNotSent
+	}
+	if err := record("sent", id, ""); err != nil {
+		return Result{}, err
 	}
 	return Result{Challenge: challenge}, nil
 }

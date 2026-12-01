@@ -38,5 +38,17 @@ brk login_taken "S05" '    --login)       die' '    --login)       login_given=$
 brk end_unconfirmed "S09" '((confirm)) || { info "nothing done: run again with --confirm"; exit 3; }
 q -v u=' 'q -v u='
 brk list_count_unsaid "S08" '    ok "$n current super admins (at least two are needed)"' '    ok "super admins listed"'
+brk code_unconfirmed "S10" '  ((confirm)) || { info "nothing done: run again with --confirm"; exit 3; }
+  # Drawn by the API image' '  # Drawn by the API image'
+brk code_shown "S11" '  unset digest
+' '  unset digest; echo "the code: $code" >&2
+'
+brk send_unrecorded "S11" 'INSERT INTO email_sends (staff_user, code_id, kind, sent_to, outcome, provider_id) VALUES (:'"'"'u'"'"', :'"'"'c'"'"', '"'"'whole'"'"', :'"'"'to'"'"', '"'"'sent'"'"', :'"'"'pid'"'"');' 'SELECT 1;'
+brk code_replaces_pin "S12" '  if [[ $has_pin != 0 ]] && ((!reset)); then' '  if false; then'
+brk reset_skipped "S13" '  if ((reset)); then
+    q -v u=' '  if false; then
+    q -v u='
+brk failure_unrecorded "S14" 'INSERT INTO email_sends (staff_user, kind, sent_to, outcome, detail) VALUES (:'"'"'u'"'"', '"'"'whole'"'"', :'"'"'to'"'"', '"'"'failed'"'"', :'"'"'why'"'"');' 'SELECT 1;'
+brk failure_as_sent "S14" '  if ((rc == 0)) && [[ -n $sent ]]; then' '  if true; then'
 ((bad)) && { echo "SABOTAGE: a check did not fire"; exit 1; }
 echo "sabotage staff: every check fired"

@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/argon/backend/internal/email"
 )
 
 // SignInRequest is the one credential box plus the PIN. Credential is a
@@ -294,6 +296,10 @@ type Deps struct {
 	Notify  Notifier
 	CodeKey []byte // HMAC key for code digests; the code itself is never stored
 	Argon   Argon2
+	// Email: how a STAFF account's new-device code is sent (0050: staff codes
+	// go to their own email, never by SMS). Nil when ARGON_EMAIL=off: the code
+	// is not sent, the failure is recorded, and the caller is told so.
+	Email email.Sender
 }
 
 // TokenDigest is how a session or device token is stored: hex SHA-256. The

@@ -41,8 +41,13 @@ import (
 func (f *fakeService) Enrol(ctx context.Context, req auth.EnrolRequest) (auth.Result, error) {
 	type cand struct{ user, phc string }
 	var cands []cand
-	rows, _ := f.d.DB.Query(ctx, `SELECT DISTINCT m.user_id::text, coalesce(c.pin_hash, '') FROM members m
-		LEFT JOIN auth_credentials c ON c.user_id = m.user_id WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1)`, req.Credential)
+	q := `SELECT DISTINCT m.user_id::text, coalesce(c.pin_hash, '') FROM members m
+		LEFT JOIN auth_credentials c ON c.user_id = m.user_id WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1)`
+	cred := req.Credential
+	if q2, c2, ok := f.staffCandidates(req.Credential, false); ok && f.brk != "staff_enrol_unknown" {
+		q, cred = q2, c2
+	}
+	rows, _ := f.d.DB.Query(ctx, q, cred)
 	for rows.Next() {
 		var c cand
 		rows.Scan(&c.user, &c.phc)

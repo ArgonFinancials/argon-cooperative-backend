@@ -113,7 +113,10 @@ func (s *server) PostSignOut(ctx context.Context, _ PostSignOutRequestObject) (P
 // never computed from anything the client said.
 func (s *server) sessionExpiry(ctx context.Context, token string) (*time.Time, error) {
 	var at time.Time
+	// A staff account's session lasts eight hours, as an officer's (0050). A
+	// schema before 0050 has no staff_accounts: to_regclass keeps this working.
 	if err := s.db.QueryRow(ctx, `SELECT started_at + CASE WHEN privileged OR person_holds_post(user_id)
+		OR (to_regclass('public.staff_accounts') IS NOT NULL AND EXISTS (SELECT 1 FROM staff_accounts st WHERE st.user_id = auth_sessions.user_id))
 		THEN interval '8 hours' ELSE interval '30 days' END FROM auth_sessions WHERE token_digest = $1`,
 		auth.TokenDigest(token)).Scan(&at); err != nil {
 		return nil, err

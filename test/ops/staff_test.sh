@@ -67,6 +67,56 @@ T="S08 list shows the accounts and how many super admins there are"
 run list --db "$db"; rc=$?
 [[ $rc == 0 ]] && grep -q "bola@example.com" "$W/out" && grep -q "2 current super admins" "$W/out" && pass || red "exit $rc: $(cat "$W/out")"
 
+
+# ---- code (0050): the one-time code, emailed, never shown -------------------------------
+CODE_TEXT="ABCD-EFGH-JKMN-PQRS"
+cat >"$W/codegen" <<GEN
+#!/usr/bin/env bash
+echo "$CODE_TEXT $(printf 'c%.0s' {1..64})"
+GEN
+cat >"$W/mailer" <<MAIL
+#!/usr/bin/env bash
+read -r got; echo "\$STAFF_EMAIL_TO \$got" >> "$W/mailed"
+[[ -f "$W/mail.fail" ]] && { echo "SES refused it, as a provider would" >&2; exit 4; }
+echo "ses-msg-1"
+MAIL
+chmod +x "$W/codegen" "$W/mailer"
+crun() { STAFF_CODEGEN="$W/codegen" STAFF_MAILER="$W/mailer" bash "$SCRIPT" "$@" >"$W/out" 2>&1; }
+run create --name "Efe Okon" --email efe@example.com "${OP[@]}" --confirm
+codes() { sql "SELECT count(*) FROM enrolment_codes c JOIN staff_accounts s ON s.user_id = c.user_id WHERE s.email = '$1'"; }
+
+T="S10 code without --confirm issues and sends nothing (exit 3)"
+crun code --email efe@example.com "${OP[@]}"; rc=$?
+[[ $rc == 3 && $(codes efe@example.com) == 0 && ! -s $W/mailed ]] && pass || red "exit $rc, codes $(codes efe@example.com), mailed: $(cat "$W/mailed" 2>/dev/null)"
+
+T="S11 code --confirm issues it, emails it to the account's own address, records the send, and never shows it"
+crun code --email efe@example.com "${OP[@]}" --confirm; rc=$?
+sent=$(sql "SELECT count(*) FROM email_sends e JOIN staff_accounts s ON s.user_id = e.staff_user WHERE s.email = 'efe@example.com' AND e.outcome = 'sent' AND e.code_id IS NOT NULL AND e.provider_id = 'ses-msg-1'")
+if [[ $rc != 0 || $(codes efe@example.com) != 1 ]]; then red "exit $rc, codes $(codes efe@example.com): $(tail -3 "$W/out")"
+elif [[ $(cat "$W/mailed" 2>/dev/null) != "efe@example.com $CODE_TEXT" ]]; then red "mailed: '$(cat "$W/mailed" 2>/dev/null)'"
+elif [[ $sent != 1 ]]; then red "$sent sends recorded"
+elif grep -q "$CODE_TEXT" "$W/out"; then red "the code was shown: $(cat "$W/out")"
+else pass; fi
+
+T="S12 an account with a PIN gets no code without --reset, and nothing is issued"
+uid=$(sql "SELECT user_id FROM staff_accounts WHERE email = 'efe@example.com'")
+sql "INSERT INTO auth_credentials (user_id, pin_hash) VALUES ('$uid', '\$argon2id\$v=19\$m=8,t=1,p=1\$c2FsdHNhbHQ\$aGFzaGhhc2hoYXNoaGFzaA')" >/dev/null
+crun code --email efe@example.com "${OP[@]}" --confirm; rc=$?
+[[ $rc != 0 && $rc != 3 && $(codes efe@example.com) == 1 ]] && grep -q -- "--reset" "$W/out" && pass || red "exit $rc, codes $(codes efe@example.com): $(tail -2 "$W/out")"
+
+T="S13 --reset clears the PIN, records the reset, then issues and emails a new code"
+crun code --email efe@example.com --reset "${OP[@]}" --confirm; rc=$?
+pins=$(sql "SELECT count(*) FROM auth_credentials WHERE user_id = '$uid'")
+resets=$(sql "SELECT count(*) FROM staff_pin_resets WHERE staff_user = '$uid'")
+[[ $rc == 0 && $pins == 0 && $resets == 1 && $(codes efe@example.com) == 2 ]] && pass || red "exit $rc, pins $pins, resets $resets, codes $(codes efe@example.com): $(tail -3 "$W/out")"
+
+T="S14 a send that fails is recorded as failed, and the operator is told it was not emailed"
+touch "$W/mail.fail"
+crun code --email efe@example.com "${OP[@]}" --confirm; rc=$?
+rm -f "$W/mail.fail"
+failed=$(sql "SELECT count(*) FROM email_sends WHERE staff_user = '$uid' AND outcome = 'failed' AND detail LIKE '%SES refused%'")
+[[ $rc != 0 && $failed == 1 ]] && grep -q "NOT emailed" "$W/out" && pass || red "exit $rc, failed sends $failed: $(tail -2 "$W/out")"
+
 echo
 if ((${#RED[@]})); then echo "RED: ${RED[*]}"; exit 1; fi
 declared=$(grep -cE '^T="S[0-9]+ ' "${BASH_SOURCE[0]}")
