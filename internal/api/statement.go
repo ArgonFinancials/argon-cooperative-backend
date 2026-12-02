@@ -43,6 +43,19 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 	if projection == "" {
 		return statementNotFound, nil
 	}
+	st, err := s.statementOf(ctx, m.id, m.number, m.name, m.society, projection, req.Params.From, req.Params.To)
+	if err != nil {
+		return nil, err
+	}
+	return GetMemberStatement200JSONResponse(st), nil
+}
+
+// statementOf: a member's statement in one projection, for the member, an
+// officer (GetMemberStatement), or staff who may read the society
+// (GetMemberStatementAsStaff, the officer projection, recorded first).
+func (s *server) statementOf(ctx context.Context, memberID, number, name, society string, projection MemberStatementProjection,
+	from, to *openapi_types.Date) (MemberStatement, error) {
+	m := struct{ id, number, name, society string }{memberID, number, name, society}
 
 	// The member's own lines only: savings lines naming THIS member. Charges
 	// are every charge line of the entry, each component apart (D-03): the
@@ -62,7 +75,7 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 		                 WHERE l.member_id = $1 AND a.role = 'member_savings')
 		 ORDER BY e.value_date NULLS FIRST, e.posted_at, e.id`, m.id)
 	if err != nil {
-		return nil, err
+		return MemberStatement{}, err
 	}
 	defer rows.Close()
 
@@ -72,7 +85,6 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 		chargedP, chargedM int64
 		chargedV, chargedL int64
 	)
-	from, to := req.Params.From, req.Params.To
 	for rows.Next() {
 		var (
 			id, kind, label                  string
@@ -84,7 +96,7 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 		)
 		if err := rows.Scan(&id, &postedAt, &valueDate, &kind, &ref, &rev, &adj, &reason,
 			&actor, &post, &label, &sav, &partner, &margin, &vat, &levy); err != nil {
-			return nil, err
+			return MemberStatement{}, err
 		}
 		// The VALUE DATE, as the society's books use (decided 2026-10-05): a
 		// member's statement and the ledger never disagree about which entries
@@ -133,7 +145,7 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 		if valueDate != nil { // NULL stays null: "accumulated before migration", never the posting date
 			d, err := time.Parse("2006-01-02", *valueDate)
 			if err != nil {
-				return nil, err
+				return MemberStatement{}, err
 			}
 			row.ValueDate = &openapi_types.Date{Time: d}
 		}
@@ -166,15 +178,15 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return MemberStatement{}, err
 	}
 
 	// Where the books are closed (0044): entries on or before it are final.
 	var closed *time.Time
 	if err := s.db.QueryRow(ctx, `SELECT society_closed_through($1)`, m.society).Scan(&closed); err != nil {
-		return nil, err
+		return MemberStatement{}, err
 	}
-	return GetMemberStatement200JSONResponse(MemberStatement{
+	return MemberStatement{
 		BooksClosedThrough: dateOf(closed),
 		MemberId:           uuidOf(m.id), MemberNumber: m.number, MemberName: m.name, SocietyId: uuidOf(m.society),
 		Projection: projection, From: from, To: to,
@@ -187,7 +199,7 @@ func (s *server) GetMemberStatement(ctx context.Context, req GetMemberStatementR
 			StatutoryLevyKobo: SavingsBalance(strconv.FormatInt(chargedL, 10)),
 		},
 		Rows: out,
-	}), nil
+	}, nil
 }
 
 func abs(v int64) int64 {

@@ -121,26 +121,36 @@ func (s *server) FindMembers(ctx context.Context, req FindMembersRequestObject) 
 		}
 		return FindMembers404JSONResponse(memberNotFound), nil
 	}
+	page, err := s.findMembers(ctx, society, req.Params.Q, req.Params.Limit, req.Params.After)
+	if err != nil {
+		return nil, err
+	}
+	return FindMembers200JSONResponse(page), nil
+}
+
+// findMembers: the register's search, for an officer (FindMembers) and for
+// staff who may read the society (FindMembersAsStaff, recorded first).
+func (s *server) findMembers(ctx context.Context, society string, qp *string, lp *int, ap *string) (MemberPage, error) {
 	q, limit, after := "", 50, ""
-	if req.Params.Q != nil {
-		q = strings.TrimSpace(*req.Params.Q)
+	if qp != nil {
+		q = strings.TrimSpace(*qp)
 	}
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
+	if lp != nil {
+		limit = *lp
 	}
-	if req.Params.After != nil {
-		after = *req.Params.After
+	if ap != nil {
+		after = *ap
 	}
 	rows, err := s.db.Query(ctx, `SELECT id::text FROM members WHERE society_id = $1
 		  AND ($2 = '' OR lower(member_number) = lower($2) OR phone = $3 OR full_name ILIKE '%' || $2 || '%')
 		  AND ($4 = '' OR member_number > $4)
 		ORDER BY member_number LIMIT $5`, society, q, nigerianPhone(q), after, limit+1)
 	if err != nil {
-		return nil, err
+		return MemberPage{}, err
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return MemberPage{}, err
 	}
 	page := MemberPage{Items: []MemberSummary{}}
 	for i, id := range ids {
@@ -151,11 +161,11 @@ func (s *server) FindMembers(ctx context.Context, req FindMembersRequestObject) 
 		}
 		m, err := memberSummary(ctx, s.db, id)
 		if err != nil {
-			return nil, err
+			return MemberPage{}, err
 		}
 		page.Items = append(page.Items, m)
 	}
-	return FindMembers200JSONResponse(page), nil
+	return page, nil
 }
 
 func (s *server) ListBranches(ctx context.Context, req ListBranchesRequestObject) (ListBranchesResponseObject, error) {

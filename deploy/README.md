@@ -22,6 +22,7 @@ server with `ARGON_HOST=1`), or `host` (a native server install).
 | `44-staff.sh` | server | Creates and ends Argon's staff accounts (0049): never in the app. `list` says how many super admins there are; ending one that would leave fewer than two is refused. `code` emails a staff account the one-time code that sets its PIN (0050; `--reset` clears a forgotten one first): needs `ARGON_EMAIL=ses`. |
 | `46-create-society.sh` | server | Founds a society on its founding resolution (0023): the three quorums, the standard chart, a head office. Refuses while `BACKUP_STORE` is not `s3://` or the newest passing drill is over 8 days old. |
 | `47-founding-officer.sh` | server | Appoints a founding officer on the founding resolution (0027) while the society is a prospect, draws their enrolment code with the API image, and prints the slip once. A rerun never reprints; `--reissue` voids and replaces. |
+| `69-prune-staff-reads.sh` | server | Prunes the record of staff reads past three years (0049), daily from the freshness timer; an alert when it cannot run. |
 | `70-verify-tier1.sh` | all | Tries to break the Tier 1 constraints in a scratch DB; exit 1 if any holds only on paper. |
 | `65-check-freshness.sh` | server | Newest dump, newest passing drill, timers enabled: raises an alert if any is stale. Daily via `argon-freshness.timer`. |
 | `alert.sh` | server | Raise / list / acknowledge alerts: journal, SSH login banner, and `ALERT_CHANNEL`. |

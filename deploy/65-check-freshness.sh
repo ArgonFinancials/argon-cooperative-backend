@@ -99,6 +99,9 @@ if grep -q '^VFD_PROXY_KEY=.' /etc/argon/wallet.env 2>/dev/null; then
 fi
 # A changed number's OLD phone not told (68, 0045): its own check, its own alert.
 bash "$DEPLOY_DIR/68-check-phone-notices.sh" --db "$ARGON_DB" || vfd_failed=1
+# The record of staff reads, kept three years (69, 0049): pruned daily, its
+# own alert when it cannot run.
+bash "$DEPLOY_DIR/69-prune-staff-reads.sh" --db "$ARGON_DB" || vfd_failed=1
 
 if ((${#problems[@]})); then
   printf '%s\n' "${problems[@]}" | sed 's/^/  !! /' >&2

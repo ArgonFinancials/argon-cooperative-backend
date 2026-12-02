@@ -2369,6 +2369,101 @@ components:
         message: { type: string }
         resolutionId: { type: string, format: uuid, description: "409 open_resolution only: the proposal waiting for its second officer." }
 
+    # ---- 0049 / stage 5: Argon's staff -----------------------------------------------
+    StaffMe:
+      type: object
+      additionalProperties: false
+      required: [userId, fullName, email, superAdmin]
+      properties:
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: string }
+        superAdmin: { type: boolean, description: "Sees every society; assigns societies to staff, never to themselves." }
+    StaffSociety:
+      type: object
+      additionalProperties: false
+      required: [societyId, code, registeredName]
+      properties:
+        societyId: { type: string, format: uuid }
+        code: { type: string }
+        registeredName: { type: string }
+        assignedAt: { type: string, format: date-time, description: "When this staff member was assigned it; absent for a super admin's society they read without an assignment." }
+    StaffSocietyList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StaffSociety' } }
+    StaffAccount:
+      type: object
+      additionalProperties: false
+      required: [userId, fullName, email, superAdmin, current]
+      properties:
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: string }
+        superAdmin: { type: boolean }
+        current: { type: boolean, description: "False once the operator has ended the account." }
+    StaffAccountList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StaffAccount' } }
+    AssignStaff:
+      type: object
+      additionalProperties: false
+      required: [staffUserId, reason, pinProofId]
+      properties:
+        staffUserId: { type: string, format: uuid }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The super admin's own proof, minted for staff_assignment." }
+    EndStaffAssignment:
+      type: object
+      additionalProperties: false
+      required: [reason, pinProofId]
+      properties:
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The super admin's own proof, minted for staff_unassignment." }
+    StaffAssignment:
+      type: object
+      additionalProperties: false
+      required: [assignmentId, societyId, staffUserId, staffName, assignedAt, assignedBy, assignedByName, reason]
+      properties:
+        assignmentId: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        staffUserId: { type: string, format: uuid }
+        staffName: { type: string }
+        assignedAt: { type: string, format: date-time }
+        assignedBy: { type: string, format: uuid }
+        assignedByName: { type: string }
+        reason: { type: string }
+        endedAt: { type: string, format: date-time }
+        endedBy: { type: string, format: uuid }
+        endReason: { type: string }
+    StaffAssignmentList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StaffAssignment' } }
+    StaffReadDay:
+      type: object
+      additionalProperties: false
+      required: [day, staffUserId, staffName, reads, membersRead, endpoints]
+      properties:
+        day: { type: string, format: date, description: "The day in Lagos." }
+        staffUserId: { type: string, format: uuid }
+        staffName: { type: string }
+        reads: { type: integer }
+        membersRead: { type: integer }
+        endpoints: { type: array, items: { type: string } }
+    StaffReadDays:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StaffReadDay' } }
   securitySchemes:
     session:
       type: http
@@ -2395,6 +2490,179 @@ components:
         session: alone, it is 401.
 
 paths:
+  # ---- 0049-0050 / stage 5: Argon's staff ---------------------------------------------
+  /staff/me:
+    get:
+      operationId: getStaffMe
+      x-argon-built: true
+      summary: The signed-in staff account
+      description: |
+        Argon's staff (0049) sign in by email (0050). Anyone who is not a
+        current staff account gets 404.
+      security: [{ session: [] }]
+      responses:
+        '200': { description: "The staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffMe' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "Not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies:
+    get:
+      operationId: listStaffSocieties
+      x-argon-built: true
+      summary: The societies this staff account may read
+      description: |
+        Staff: the societies assigned to them (an open assignment). A super
+        admin: every society. Names only: no member data, so not recorded.
+      security: [{ session: [] }]
+      responses:
+        '200': { description: "The societies.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffSocietyList' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "Not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/accounts:
+    get:
+      operationId: listStaffAccounts
+      x-argon-built: true
+      summary: Argon's staff accounts, for a super admin choosing whom to assign
+      description: |
+        Super admins only. Accounts are created and ended by the operator
+        (44-staff.sh), never here.
+      security: [{ session: [] }]
+      responses:
+        '200': { description: "The accounts.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAccountList' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "not_permitted: not a super admin.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "Not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/members:
+    get:
+      operationId: findMembersAsStaff
+      x-argon-built: true
+      summary: A society's members, for staff who may read it (RECORDED)
+      description: |
+        As findMembers, for a staff account that may read the society
+        (assigned, or a super admin). EVERY call is recorded first (who, the
+        society, the endpoint, when; never what was shown), kept three years;
+        a read whose record cannot be written is refused. The society's
+        officers see a daily count of these reads.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200 } }
+        - { name: after, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: "The members found.", content: { application/json: { schema: { $ref: '#/components/schemas/MemberPage' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or not one this staff account may read.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/members/{memberId}/statement:
+    get:
+      operationId: getMemberStatementAsStaff
+      x-argon-built: true
+      summary: A member's statement, for staff who may read the society (RECORDED, naming the member)
+      description: |
+        The officer projection of getMemberStatement, for a staff account that
+        may read the member's society. Recorded first, naming the member; a
+        read whose record cannot be written is refused.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200': { description: "The statement.", content: { application/json: { schema: { $ref: '#/components/schemas/MemberStatement' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such member of that society, or not one this staff account may read.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/assignments:
+    post:
+      operationId: assignStaff
+      x-argon-built: true
+      summary: A super admin assigns a society to a staff account
+      description: |
+        A current super admin, on their own PIN (act staff_assignment), with a
+        reason; never themselves (2026-11-30). Only a current staff account,
+        once per society.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignStaff' }
+      responses:
+        '201': { description: "Assigned.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAssignment' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required; not_permitted (not a super admin); assign_not_self.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or the caller is not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "already_assigned.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "not_current: that staff account is ended, or is not one.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/assignments/{assignmentId}/end:
+    post:
+      operationId: endStaffAssignment
+      x-argon-built: true
+      summary: A super admin ends an assignment
+      description: |
+        A current super admin, on their own PIN (act staff_unassignment), with
+        a reason. Ended, never deleted: officers keep seeing who could read
+        their society, and when.
+      security: [{ session: [] }]
+      parameters:
+        - { name: assignmentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EndStaffAssignment' }
+      responses:
+        '200': { description: "Ended.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAssignment' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required; not_permitted (not a super admin).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such assignment, or the caller is not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "already_ended.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /societies/{societyId}/staff:
+    get:
+      operationId: listSocietyStaff
+      x-argon-built: true
+      summary: Which of Argon's staff are, and were, assigned to the society
+      description: |
+        Any current officer of the society, the auditor included (2026-11-28:
+        officers see which staff are assigned and what they did).
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "The assignments, current first.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAssignmentList' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or one the caller holds no current post in.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /societies/{societyId}/staff-reads:
+    get:
+      operationId: listStaffReads
+      x-argon-built: true
+      summary: What Argon's staff read of the society, a day at a time
+      description: |
+        Any current officer of the society, the auditor included. Per day (in
+        Lagos) and staff member: how many reads, of how many members, by
+        which endpoints. Counts only, never what was shown (2026-11-30: a
+        daily summary, not a raw feed). Default: the last 30 days.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+      responses:
+        '200': { description: "The days, newest first.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffReadDays' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or one the caller holds no current post in.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
   /healthz:
     get:
       operationId: getHealthz
