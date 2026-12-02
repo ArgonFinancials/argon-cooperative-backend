@@ -46,6 +46,10 @@ T="S05 --login is refused: the script records the login itself"
 run create --name "C" --email c@example.com --login fake@host "${OP[@]}" --confirm; rc=$?
 [[ $rc != 0 ]] && grep -q -- "--login is refused" "$W/out" && pass || red "exit $rc: $(tail -2 "$W/out")"
 
+T="S15 an address the database would refuse is refused before anything is shown"
+run create --name "Fola" --email first@yourdomain "${OP[@]}"; rc=$?
+[[ $rc != 0 && $rc != 3 ]] && grep -q "is not one email address" "$W/out" && ! grep -q "A staff account" "$W/out" && pass || red "exit $rc: $(tail -3 "$W/out")"
+
 T="S06 ending one of the last two super admins is refused, saying what to do, and nothing changes"
 run create --name "Chidi Obi" --email chidi@example.com --super-admin "${OP[@]}" --confirm
 run end --email chidi@example.com "${OP[@]}" --confirm; rc=$?

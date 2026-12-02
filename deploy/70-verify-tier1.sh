@@ -758,6 +758,13 @@ probe req P112 argon_auth '42501.*permission denied for function operator_issue_
 probe req P113 argon_app '42501.*permission denied for function operator_reset_staff_pin' "app clears a staff account's PIN"   "SELECT operator_reset_staff_pin($U1, 'a', 'b', 'cleared by the app here');"
 probe req P114 argon_auth '42501.*permission denied for table staff_pin_resets' "the auth service writes a staff PIN reset of its own"   "INSERT INTO staff_pin_resets (staff_user, operator, login, reason) VALUES ($U1, 'a', 'b', 'c');"
 fi
+# 0051: staff act through checked functions only; what they did is kept.
+if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.staff_acts') IS NOT NULL)::int" </dev/null) == 1 ]]; then
+probe req P115 argon_app '42501.*permission denied for table staff_acts' "app records a staff act of its own"   "INSERT INTO staff_acts (staff_user, society_id, act, subject, reason) VALUES ($U1, $U1, 'setting', 'x', 'written by the app');"
+probe req P116 argon_app '42501.*permission denied for table enrolment_sms_sends' "app rewrites what came of sending a code"   "UPDATE enrolment_sms_sends SET outcome = 'accepted' WHERE false;"
+probe req P117 argon_app '42501.*permission denied for function operator_create_society' "app founds a society past the staff checks"   "SELECT operator_create_society('X', 'X', 'X', 'X', 2, 3, 2, 7, 1, 'a', 'b', 'c', current_date, 'past the staff checks');"
+probe ctl K78 argon_app '' "control: the app reads what staff did and what came of a code's sending"   "SELECT count(*) FROM society_staff_acts; SELECT count(*) FROM enrolment_sms_sends;"
+fi
 probe ctl K15 argon_app '' "control: app checks a session and reads an act's id (what its handlers need)" \
   "SELECT session_valid(repeat('a', 64)); SELECT id, kind, actor_user_id, at FROM credential_acts LIMIT 1;"
 # Finding 14's privilege half: the status is derived (0007), and the app has no

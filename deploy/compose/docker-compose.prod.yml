@@ -40,6 +40,9 @@ services:
     restart: unless-stopped
     env_file: [/etc/argon/argon.env]
     ports: ["127.0.0.1:${API_PORT:-8080}:8080"]
+    # The backup gate (2026-12-02): written by the freshness check as root on
+    # the host, READ-ONLY here. Founding a society through the API reads it.
+    volumes: ["/var/lib/argon/gate:/run/argon-gate:ro"]
     networks: [argon]
     depends_on:
       postgres: { condition: service_healthy }

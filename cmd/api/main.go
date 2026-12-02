@@ -90,7 +90,9 @@ func main() {
 	// Every route comes from api/openapi.yaml through the generated router; a
 	// path that is not in the spec does not exist.
 	deps := api.Deps{DB: pool, Log: log, AllowedOrigins: api.ParseOrigins(cfg.AllowedOrigins), CSRFKey: cfg.CSRFKey,
-		VFDWebhook: api.Webhook{Mode: cfg.VFDWebhook, Secret: cfg.VFDWebhookSecret}}
+		VFDWebhook: api.Webhook{Mode: cfg.VFDWebhook, Secret: cfg.VFDWebhookSecret},
+		// The host's backup gate, mounted read-only (founding in the app, 0051).
+		GateFile: api.DefaultGateFile}
 	log.Info("VFD's notifications", "mode", cfg.VFDWebhook)
 	// Officers' enrolment codes by email (0034): SES with the instance's role,
 	// or off (the slip still works; issuing by email answers 503).

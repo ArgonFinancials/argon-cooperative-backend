@@ -35,16 +35,20 @@ type Deps struct {
 	// SMS: the sender that tells a changed number's OLD phone (0045). nil:
 	// none, and each such notice is recorded as no_sender, never skipped.
 	SMS auth.SMS
+	// GateFile: the host's backup gate, read before founding a society in
+	// the app (gate.go). "": no gate, and founding is refused.
+	GateFile string
 }
 
 type server struct {
-	db      *pgxpool.Pool
-	log     *slog.Logger
-	auth    auth.Service
-	csrfKey []byte
-	webhook Webhook
-	email   email.Sender
-	sms     auth.SMS
+	db       *pgxpool.Pool
+	log      *slog.Logger
+	auth     auth.Service
+	csrfKey  []byte
+	webhook  Webhook
+	email    email.Sender
+	sms      auth.SMS
+	gateFile string
 	// appOrigin: the app's address, for the link in an enrolment email (the
 	// first allowed origin; "" when none).
 	appOrigin string
@@ -67,7 +71,7 @@ func NewServer(d Deps) (http.Handler, error) {
 	if len(d.CSRFKey) == 0 {
 		return nil, errors.New("api: Deps.CSRFKey is required")
 	}
-	s := &server{db: d.DB, log: d.Log, auth: d.Auth, csrfKey: d.CSRFKey, webhook: d.VFDWebhook, email: d.Email, sms: d.SMS}
+	s := &server{db: d.DB, log: d.Log, auth: d.Auth, csrfKey: d.CSRFKey, webhook: d.VFDWebhook, email: d.Email, sms: d.SMS, gateFile: d.GateFile}
 	if len(d.AllowedOrigins) > 0 {
 		s.appOrigin = d.AllowedOrigins[0]
 	}

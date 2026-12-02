@@ -40,6 +40,11 @@ else a=$(age_of "$drill"); d=$((a / 86400))
   ((a <= DRILL_MAX_AGE_D * 86400)) && ok "newest passing drill ${d}d old: $drill" || problems+=("newest PASSING drill is ${d}d old (limit ${DRILL_MAX_AGE_D}d): $drill")
 fi
 
+# The backup gate for the app (2026-12-02): what this run found, for the API
+# to read (founding refuses on it). Written whatever it says; a failure to
+# write it is a problem, so founding is never left trusting an old file.
+write_backup_gate "${ARGON_GATE_DIR:-/var/lib/argon/gate}" "$BACKUP_STORE" "${drill:-}"   && ok "backup gate written for the app" || problems+=("the backup gate for the app could not be written (${ARGON_GATE_DIR:-/var/lib/argon/gate})")
+
 for t in $ARGON_TIMERS; do
   en=$(systemctl is-enabled "$t" 2>/dev/null || true); ac=$(systemctl is-active "$t" 2>/dev/null || true)
   [[ $en == enabled && $ac == active ]] && ok "$t enabled and active" || problems+=("$t is ${en:-missing}/${ac:-missing}, not enabled/active")

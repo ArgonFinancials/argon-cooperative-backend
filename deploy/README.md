@@ -24,7 +24,7 @@ server with `ARGON_HOST=1`), or `host` (a native server install).
 | `47-founding-officer.sh` | server | Appoints a founding officer on the founding resolution (0027) while the society is a prospect, draws their enrolment code with the API image, and prints the slip once. A rerun never reprints; `--reissue` voids and replaces. |
 | `69-prune-staff-reads.sh` | server | Prunes the record of staff reads past three years (0049), daily from the freshness timer; an alert when it cannot run. |
 | `70-verify-tier1.sh` | all | Tries to break the Tier 1 constraints in a scratch DB; exit 1 if any holds only on paper. |
-| `65-check-freshness.sh` | server | Newest dump, newest passing drill, timers enabled: raises an alert if any is stale. Daily via `argon-freshness.timer`. |
+| `65-check-freshness.sh` | server | Newest dump, newest passing drill, timers enabled: raises an alert if any is stale. Daily via `argon-freshness.timer`. Also writes the backup gate the app reads before founding a society (0051; `/var/lib/argon/gate/backup-gate`). |
 | `alert.sh` | server | Raise / list / acknowledge alerts: journal, SSH login banner, and `ALERT_CHANNEL`. |
 | `80-install-timers.sh` | host | Backup, drill and freshness timers, the alert unit and login banner. Refuses until a drill has passed. |
 | `75-assert-loopback.sh` | server | Every listener and every published container port on loopback, except 22, and 80 and 443 once `ARGON_API_DOMAIN` is set (derived; a `PUBLIC_PORTS` line is reported and not read), each held only by its own program (sshd; nginx). Run after anything that can open a port. |
@@ -643,6 +643,38 @@ drill at most 8 days old. The 8 days are the script's, not the env file's.
 **The gate is the script's alone, deliberately:** the database could only know
 through a row someone writes, and the owner can write that row by hand, so a
 database half would be a check satisfied by asserting the thing it checks.
+
+### Founding in the app: staff, and the same gate (0051, 2026-12-02)
+
+Argon's staff can do the operator's acts in the app: a **super admin** founds
+a society; staff who may read the society (assigned, or a super admin) appoint
+its founding officers, send each officer their code, and set its governance
+settings. Each act is on the staff member's own PIN, runs the operator's own
+database function with the staff member named as the operator, and is kept in
+`staff_acts`, which the society's officers read (`GET /societies/{id}/staff-acts`).
+Nothing that moves money, signs, or stands in for an officer.
+
+**The backup gate in the app is a file the host writes.** `65-check-freshness.sh`
+(daily, as root) writes `/var/lib/argon/gate/backup-gate`: the store, the newest
+passing drill and its time, and when it wrote. The API container mounts that
+directory read-only at `/run/argon-gate`, so neither the app nor the database
+can assert it. Founding answers 503 `backup_gate_closed`, saying why, unless the
+store is `s3://`, the drill is at most 8 days old, AND the file is at most 26
+hours old: a check that stopped running is a closed gate, never an old "yes".
+Refused at the gate, nothing is spent (the PIN proof included). To see it:
+
+```bash
+sudo cat /var/lib/argon/gate/backup-gate     # store=, drill=, drill_at=, written_at= (epoch seconds)
+```
+
+The directory exists once `65-check-freshness.sh` has run; before that, docker
+creates it empty at the first `up` and founding in the app is refused.
+
+**A founding officer's code from the app goes by SMS** to the officer's own
+recorded phone, never to the staff member (whoever sees a signatory's code can
+sign in as them). It needs the SMS sender (`ARGON_SMS=termii`); without one the
+app answers 503 `sms_unavailable`, issues nothing, and the slip below still
+works. What came of each send is kept in `enrolment_sms_sends`; never the code.
 
 ## Its founding officers and their slips: the operator (`47-founding-officer.sh`)
 

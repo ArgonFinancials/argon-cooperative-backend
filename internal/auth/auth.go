@@ -167,6 +167,9 @@ const (
 	ActPeriodCloseDecision   ActKind = "period_close_decision"       // 0044: a second officer deciding it
 	ActStaffAssignment       ActKind = "staff_assignment"            // 0049: a super admin assigning a society to staff
 	ActStaffUnassignment     ActKind = "staff_unassignment"          // 0049: a super admin ending an assignment
+	ActSocietyFounding       ActKind = "society_founding"            // 0051: a super admin founding a society in the app
+	ActFoundingOfficer       ActKind = "founding_officer"            // 0051: staff appointing a founding officer, or issuing their code
+	ActSocietySetting        ActKind = "society_setting"             // 0051: staff setting a governance setting on the society's resolution
 )
 
 // ActKinds is every kind a proof can be minted for: credential_acts.kind.
@@ -181,7 +184,7 @@ var ActKinds = []ActKind{ActLedgerBatch, ActPinChange, ActMemberReset, ActPhoneC
 	ActContributionRecord, ActWithdrawalPayout, ActWithdrawalAuthorise, ActWithdrawalRequest,
 	ActEnrolmentIssue, ActMemberRegister, ActPaymentResolution, ActMemberEmail, ActMemberStatus,
 	ActMemberBankAccount, ActBankNameConfirmation, ActDisputeCorrection, ActDisputeDecision, ActEntryCorrection, ActEntryDecision, ActPeriodClose, ActPeriodCloseDecision,
-	ActStaffAssignment, ActStaffUnassignment}
+	ActStaffAssignment, ActStaffUnassignment, ActSocietyFounding, ActFoundingOfficer, ActSocietySetting}
 
 // Proof is a minted step-up. Its id is what the act names; it is spent by the
 // act, inside the act's own transaction, and by nothing else.

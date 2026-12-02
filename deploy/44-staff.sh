@@ -76,6 +76,10 @@ fi
 login="$(id -un)@$(hostname) [login, verified by id -un]"
 [[ -n ${SUDO_USER:-} ]] && login+="; sudo by $SUDO_USER [claimed: SUDO_USER from the environment, not verified]"
 email=$(tr '[:upper:]' '[:lower:]' <<<"${v[email]}" | tr -d '[:space:]')
+# The database's own shape (staff_email_shape), checked before anything is
+# shown: a preview must not accept what --confirm would refuse (2026-12-02).
+[[ $email =~ ^[^@,\;\<\>]+@[^@,\;\<\>]+\.[^@,\;\<\>.]+$ ]] ||
+  die "'${v[email]}' is not one email address (name@domain.tld): nothing done"
 
 if [[ $cmd == create ]]; then
   cat >&2 <<EOF

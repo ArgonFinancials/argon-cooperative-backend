@@ -474,5 +474,21 @@ BEGIN
   END IF;
 END $$;
 
+-- 0051: THE OPERATOR'S ACTS IN THE APP, FOR STAFF. The app calls the checked
+-- staff functions (each spends the staff member's own PIN proof and calls the
+-- operator's function), records what came of sending a founding officer's
+-- code, and reads what staff did. It writes no staff act of its own.
+DO $$
+BEGIN
+  IF to_regclass('public.staff_acts') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION staff_found_society(UUID, UUID, TEXT, TEXT, TEXT, TEXT, INT, INT, INT, INT, BIGINT, TEXT, DATE, TEXT),
+      staff_appoint_founding_officer(UUID, UUID, UUID, TEXT, TEXT, TEXT, DATE, officer_post, BOOLEAN, TEXT, DATE, TEXT),
+      staff_issue_founding_code(UUID, UUID, UUID, TEXT, TEXT),
+      staff_set_society_setting(UUID, UUID, UUID, TEXT, BIGINT, TEXT, DATE, TEXT) TO argon_app;
+    GRANT SELECT ON staff_acts, society_staff_acts, enrolment_sms_sends TO argon_app;
+    GRANT INSERT (code_id, sent_to, outcome, provider_message_id, provider_code) ON enrolment_sms_sends TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

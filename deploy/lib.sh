@@ -226,6 +226,21 @@ age_of() { local ts; ts=$(grep -oE '[0-9]{8}T[0-9]{6}Z' <<<"$1" | head -1 || tru
   if [[ -z $ts ]]; then echo 999999999; return; fi
   echo $(( $(date -u +%s) - $(date -u -d "${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s) )); }
 
+# THE BACKUP GATE, FOR THE APP (2026-12-02): founding a society through the
+# API reads this file. Written by 65-check-freshness.sh, as root, on the host;
+# the API container mounts its directory read-only, so neither the app nor the
+# database can assert it. What it says, never what it concludes: the API
+# decides (the store, the newest passing drill's time, when this was written).
+#   write_backup_gate DIR STORE DRILL_KEY
+write_backup_gate() {
+  local dir=$1 store=$2 drill=$3 now at="" tmp
+  now=$(date -u +%s)
+  [[ -n $drill ]] && at=$(( now - $(age_of "$drill") ))
+  install -d -m 0755 "$dir" || return 1
+  tmp=$(mktemp "$dir/.backup-gate.XXXXXX") || return 1
+  printf 'store=%s\ndrill=%s\ndrill_at=%s\nwritten_at=%s\n' "$store" "$drill" "$at" "$now" > "$tmp" && chmod 0644 "$tmp" && mv "$tmp" "$dir/backup-gate"
+}
+
 # Deterministic manifest of a database's state. Compared byte-for-byte after a
 # restore, so every line must be stable: counts, the ledger sum, the Tier 1
 # machinery (triggers, constraints) and the migration version.

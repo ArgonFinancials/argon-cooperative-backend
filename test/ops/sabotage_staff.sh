@@ -50,5 +50,6 @@ brk reset_skipped "S13" '  if ((reset)); then
     q -v u='
 brk failure_unrecorded "S14" 'INSERT INTO email_sends (staff_user, kind, sent_to, outcome, detail) VALUES (:'"'"'u'"'"', '"'"'whole'"'"', :'"'"'to'"'"', '"'"'failed'"'"', :'"'"'why'"'"');' 'SELECT 1;'
 brk failure_as_sent "S14" '  if ((rc == 0)) && [[ -n $sent ]]; then' '  if true; then'
+brk email_unchecked "S15" '[[ $email =~ ^[^@,\;\<\>]+@' '[[ x =~ x ]] || [[ $email =~ ^[^@,\;\<\>]+@'
 ((bad)) && { echo "SABOTAGE: a check did not fire"; exit 1; }
 echo "sabotage staff: every check fired"

@@ -232,6 +232,10 @@ components:
         period_close_decision: a second officer confirming or rejecting it.
         staff_assignment (0049): a super admin assigning a society to a staff
         member; staff_unassignment: a super admin ending an assignment.
+        society_founding (0051): a super admin founding a society in the app;
+        founding_officer: staff appointing a founding officer, or issuing a
+        founding officer's code (one proof each); society_setting: staff
+        setting a governance setting on the society's resolution.
       enum: [ledger_batch, pin_change, member_reset, phone_change, lock_release,
              signatory_reset_request, signatory_phone_request, signatory_approval,
              guarantee, guarantee_withdrawal, approval_signature, approval_rejection,
@@ -239,7 +243,8 @@ components:
              withdrawal_request, enrolment_issue, member_register, payment_resolution, member_email,
              member_status, member_bank_account, bank_name_confirmation, dispute_correction,
              dispute_correction_decision, entry_correction, entry_correction_decision,
-             period_close, period_close_decision, staff_assignment, staff_unassignment]
+             period_close, period_close_decision, staff_assignment, staff_unassignment,
+             society_founding, founding_officer, society_setting]
 
     ProposePeriodClose:
       type: object
@@ -2464,6 +2469,104 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/StaffReadDay' } }
+    # ---- 0051 / stage 5, piece C2: the operator's acts, by staff in the app ------
+    FoundSociety:
+      type: object
+      additionalProperties: false
+      description: |
+        The society's founding resolution, carried out. Every value is the
+        resolution's; none is defaulted (0037).
+      required: [code, registeredName, registrationNumber, stateDirectorate, withdrawalQuorum, writeOffQuorum,
+                 signatureCount, requestDays, guardThresholdKobo, resolutionRef, resolutionDate, reason, pinProofId]
+      properties:
+        code: { type: string, minLength: 2, maxLength: 20, pattern: '^[A-Z0-9]+$' }
+        registeredName: { type: string, minLength: 1, maxLength: 200 }
+        registrationNumber: { type: string, minLength: 1, maxLength: 100 }
+        stateDirectorate: { type: string, minLength: 1, maxLength: 100 }
+        withdrawalQuorum: { type: integer, minimum: 2, maximum: 9 }
+        writeOffQuorum: { type: integer, minimum: 2, maximum: 9 }
+        signatureCount: { type: integer, minimum: 2, maximum: 9 }
+        requestDays: { type: integer, minimum: 1, maximum: 366 }
+        guardThresholdKobo: { type: string, pattern: '^[0-9]+$' }
+        resolutionRef: { type: string, minLength: 1, maxLength: 200, description: "The minutes reference of the founding resolution." }
+        resolutionDate: { type: string, format: date }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The super admin's own proof, minted for society_founding." }
+    FoundedSociety:
+      type: object
+      additionalProperties: false
+      required: [societyId, code]
+      properties:
+        societyId: { type: string, format: uuid }
+        code: { type: string }
+    AppointFoundingOfficer:
+      type: object
+      additionalProperties: false
+      required: [fullName, phone, memberNumber, joinedOn, post, signatory, resolutionRef, resolutionDate, reason, pinProofId]
+      properties:
+        fullName: { type: string, minLength: 1, maxLength: 200 }
+        phone: { type: string, pattern: '^\+234[0-9]{10}$', description: "The officer's own phone: their code goes to it by SMS." }
+        memberNumber: { type: string, minLength: 1, maxLength: 50 }
+        joinedOn: { type: string, format: date }
+        post: { $ref: '#/components/schemas/OfficerPost' }
+        signatory: { type: boolean }
+        resolutionRef: { type: string, minLength: 1, maxLength: 200 }
+        resolutionDate: { type: string, format: date }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for founding_officer." }
+    FoundingOfficerAppointed:
+      type: object
+      additionalProperties: false
+      required: [memberId]
+      properties:
+        memberId: { type: string, format: uuid }
+    IssueFoundingCode:
+      type: object
+      additionalProperties: false
+      required: [reason, pinProofId]
+      properties:
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for founding_officer (a new one: the appointment spent its own)." }
+    FoundingCodeSent:
+      type: object
+      additionalProperties: false
+      description: |
+        The code went to the officer's own phone. NEVER the code: whoever sees
+        a signatory's code can sign in as them (2026-12-02).
+      required: [codeId, expiresAt, sentTo]
+      properties:
+        codeId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        sentTo: { type: string, description: "The phone, masked: its last four digits." }
+    SetSocietySetting:
+      type: object
+      additionalProperties: false
+      required: [setting, value, resolutionRef, resolutionDate, reason, pinProofId]
+      properties:
+        setting: { type: string, enum: [withdrawal_quorum, write_off_quorum, signature_count, account_floor, guard_threshold] }
+        value: { type: string, pattern: '^[0-9]+$', description: "A count for the quorums; kobo for account_floor and guard_threshold." }
+        resolutionRef: { type: string, minLength: 1, maxLength: 200 }
+        resolutionDate: { type: string, format: date }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for society_setting." }
+    StaffAct:
+      type: object
+      additionalProperties: false
+      required: [actId, staffUserId, staffName, act, subject, reason, at]
+      properties:
+        actId: { type: string, format: uuid }
+        staffUserId: { type: string, format: uuid }
+        staffName: { type: string }
+        act: { type: string, enum: [founding, founding_officer, founding_code, setting] }
+        subject: { type: string }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+    StaffActList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/StaffAct' } }
   securitySchemes:
     session:
       type: http
@@ -2518,6 +2621,118 @@ paths:
         '200': { description: "The societies.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffSocietyList' } } } }
         '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { description: "Not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+    post:
+      operationId: foundSociety
+      x-argon-built: true
+      summary: A super admin founds a society, on its founding resolution
+      description: |
+        Super admins only (2026-12-02), on their own PIN (act society_founding).
+        The operator's own founding, the super admin named as the operator.
+        THE BACKUP GATE (2026-11-06, 2026-12-02): refused, 503
+        backup_gate_closed, unless the host's gate file says the backups go to
+        s3://, the newest passing restore drill is at most 8 days old, and the
+        file itself is at most 26 hours old. Checked before the database is
+        touched: a refusal spends nothing.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FoundSociety' }
+      responses:
+        '201': { description: "Founded (a prospect, until its officers are appointed).", content: { application/json: { schema: { $ref: '#/components/schemas/FoundedSociety' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required; not_permitted (not a super admin).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "Not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "code_taken: a society already has this code.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "The database's refusal, its code and its words (a resolution dated in the future, a quorum below two...).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '503': { description: "backup_gate_closed: why, in words. Nothing was done.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/founding-officers:
+    post:
+      operationId: appointFoundingOfficer
+      x-argon-built: true
+      summary: Staff appoint a founding officer, on the founding resolution
+      description: |
+        Staff who may read the society (assigned, or a super admin), on their
+        own PIN (act founding_officer), while the society is being founded.
+        Their code is a separate act (issueFoundingCode), on a new PIN proof.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointFoundingOfficer' }
+      responses:
+        '201': { description: "Appointed.", content: { application/json: { schema: { $ref: '#/components/schemas/FoundingOfficerAppointed' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '409': { description: "number_taken: the society already has a member with that number.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "The database's refusal, its code and its words (founding_officer_while_founding...).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/founding-officers/{memberId}/code:
+    post:
+      operationId: issueFoundingCode
+      x-argon-built: true
+      summary: Staff send a founding officer their one-time code, by SMS to the officer's own phone
+      description: |
+        Staff who may act on the society, on their own PIN (act
+        founding_officer). The code goes straight to the officer's recorded
+        phone and is NEVER in the response or shown to staff (2026-12-02). It
+        lasts 72 hours, once; a new one voids the last. What came of the send
+        is recorded (never the code). Not accepted by the SMS provider: 502
+        code_not_sent; the code is live but nobody has it, and sending again
+        voids it. No SMS provider on this server: 503 sms_unavailable, nothing
+        issued (the operator's slip, 47-founding-officer.sh, still works).
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueFoundingCode' }
+      responses:
+        '201': { description: "Sent: the SMS provider accepted it.", content: { application/json: { schema: { $ref: '#/components/schemas/FoundingCodeSent' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such member of that society, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "The database's refusal, its code and its words (enrolment_operator_for_officers: not a founding officer...).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '502': { description: "code_not_sent: the provider did not accept it; recorded.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '503': { description: "sms_unavailable: no SMS provider on this server; nothing issued.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/settings:
+    post:
+      operationId: setSocietySetting
+      x-argon-built: true
+      summary: Staff set a governance setting, on the society's resolution
+      description: |
+        Staff who may act on the society, on their own PIN (act
+        society_setting). The operator's own setter, so every rule it keeps
+        holds (a quorum of at least two...), the staff member named as the
+        operator.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSocietySetting' }
+      responses:
+        '200': { description: "Set; the act as officers see it.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAct' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "The database's refusal, its code and its words.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /staff/accounts:
     get:
@@ -2660,6 +2875,22 @@ paths:
         - { name: to, in: query, required: false, schema: { type: string, format: date } }
       responses:
         '200': { description: "The days, newest first.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffReadDays' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or one the caller holds no current post in.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /societies/{societyId}/staff-acts:
+    get:
+      operationId: listStaffActs
+      x-argon-built: true
+      summary: What Argon's staff did for the society (founding, its officers, its settings, codes sent)
+      description: |
+        Any current officer of the society, the auditor included. Every act,
+        kept, newest first (2026-11-28: officers see what staff did).
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "The acts, newest first.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffActList' } } } }
         '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '404': { description: "No such society, or one the caller holds no current post in.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
