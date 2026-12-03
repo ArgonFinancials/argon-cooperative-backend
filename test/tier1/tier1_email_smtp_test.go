@@ -150,6 +150,12 @@ func (f *fakeSMTP) serve(c net.Conn) {
 		up := strings.ToUpper(cmd)
 		switch {
 		case strings.HasPrefix(up, "EHLO") || strings.HasPrefix(up, "HELO"):
+			// As the real mail server answered (2026-12-03, verbatim but for
+			// the domain): a client naming itself as the server's own domain.
+			if name := strings.TrimSpace(cmd[4:]); strings.EqualFold(name, smtpFrom[strings.Index(smtpFrom, "@")+1:]) {
+				say(`550 "Bad HELO - Host impersonating domain name [` + name + `]"`)
+				continue
+			}
 			if !isTLS && f.mode != "no_starttls" {
 				say("250-fake.example", "250-STARTTLS", "250 AUTH PLAIN LOGIN")
 			} else {

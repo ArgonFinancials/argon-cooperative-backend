@@ -16,7 +16,8 @@
 //	no_timeout            no deadline on the connection: a silent server hangs the send
 //	rcpt_refusal_ignored  a refused recipient is carried on past, the message sent anyway
 //	refusal_unredacted    the server's refusal kept as written, the address in it
-//	login_words_lost      a refused login reported without the server's words (535: a wrong password looks like an outage)
+//	helo_from_domain      greets as the From domain: the real server refused it (550 Bad HELO, 2026-12-03)
+//	login_words_lost     a refused login reported without the server's words (535: a wrong password looks like an outage)
 package tier1
 
 import (
@@ -105,7 +106,11 @@ func (r *refSMTP) once(ctx context.Context, m email.Message) (string, error) {
 		return "", err
 	}
 	defer c.Close()
-	if err := c.Hello("example.com"); err != nil {
+	helo := "localhost"
+	if r.brk == "helo_from_domain" {
+		helo = r.c.From[strings.LastIndex(r.c.From, "@")+1:]
+	}
+	if err := c.Hello(helo); err != nil {
 		return "", err
 	}
 	if ok, _ := c.Extension("STARTTLS"); ok {

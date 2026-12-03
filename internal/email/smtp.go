@@ -98,7 +98,10 @@ func (s *SMTP) send(ctx context.Context, m Message) (string, error) {
 		return "", fmt.Errorf("the server's greeting: %w", err)
 	}
 	defer c.Close()
-	if err := c.Hello(helloName(s.c.From)); err != nil {
+	// "localhost", as the wallet's mail library says. Never the From domain:
+	// a server refuses an outside machine naming itself as the server's own
+	// domain (550 "Bad HELO - Host impersonating domain name", 2026-12-03).
+	if err := c.Hello("localhost"); err != nil {
 		return "", fmt.Errorf("EHLO: %w", err)
 	}
 	if ok, _ := c.Extension("STARTTLS"); !ok {
@@ -165,6 +168,3 @@ func (s *SMTP) compose(m Message) (string, []byte, error) {
 	}
 	return id, b.Bytes(), nil
 }
-
-// helloName: the From address's domain, a name the server can look up.
-func helloName(from string) string { return from[strings.LastIndex(from, "@")+1:] }

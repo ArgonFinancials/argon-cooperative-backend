@@ -27,6 +27,7 @@ declare -gA SVC_TARGET_OF=(
   [port_465_allowed]='TestSmtp07_AnIncompleteConfigurationIsNoSender'
   [no_timeout]='TestSmtp08_ASilentServerFailsInTimeNeverHangs'
   [rcpt_refusal_ignored]='TestSmtp04_ARefusedRecipientIsAnErrorNamingTheDomainOnly'
+  [helo_from_domain]='TestSmtp01_ASentMessageWentUnderTLSFromTheConfiguredAddressAndCarriesItsId'
   [login_words_lost]='TestSmtp03_ARefusedLoginIsAnErrorAndNoMessageGoes'
   [refusal_unredacted]='TestSmtp04_ARefusedRecipientIsAnErrorNamingTheDomainOnly'
 )
