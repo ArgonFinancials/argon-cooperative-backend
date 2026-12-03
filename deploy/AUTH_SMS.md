@@ -13,7 +13,7 @@ is ticked, the instance runs `ARGON_SMS=refusing`.
 **Go-live list. Each item is checked by a person and dated here.**
 - [ ] **(a) One real send, checked against Termii's answer.** The code reads a 2xx with `code: "ok"` and a `message_id`; that shape comes from Termii's documentation and the existing loan platform's code, never from a real answer. Send one code to a staff phone, keep the raw response (the key and number removed), and compare it field by field with the fake in `test/tier1/tier1_sms_termii_test.go`. If they differ, the fake is corrected and the tests rerun before going live.
 - [ ] **(b) The sender ID's registration covers this product.** The ID is approved per sender and per use; one registered for another product's alerts may not cover sign-in codes. Confirm with Termii in writing.
-- [ ] **(c) Which Termii account sends.** The key alone decides it. It is this product's own account, with its own balance and its own key.
+- [x] **(c) Which Termii account sends.** The key alone decides it. DECIDED 2026-12-03 (the user): the same Termii account the wallet subscribes to, one paid subscription; this overrides "its own account". Email is preferred over SMS for cost wherever a code can go either way.
 - [ ] **(d) The loan platform's Termii key is rotated** before any account it touches is used here. That key is written in that platform's source (security handover, item 7). Until it is rotated, anyone with that source can send as the account.
 
 **How it behaves (approved 2026-10-28).** One call per code, no retry, the DND route, `+234` numbers only. Four outcomes, each recorded in `sms_sends` (0019) with no text or code:

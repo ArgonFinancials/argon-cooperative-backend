@@ -32,4 +32,5 @@ declare -gA SVC_TARGET_OF=(
   [register_email_dropped]='TestApiEmail09_TheRegisterTakesAnAddress'
   [email_mode_defaulted]='TestApiEmail10_TheConfigurationNamesTheSender'
   [ses_region_optional]='TestApiEmail10_TheConfigurationNamesTheSender'
+  [smtp_password_optional]='TestApiEmail10_TheConfigurationNamesTheSender'
 )

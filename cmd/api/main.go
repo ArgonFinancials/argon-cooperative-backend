@@ -96,8 +96,18 @@ func main() {
 	log.Info("VFD's notifications", "mode", cfg.VFDWebhook)
 	// Officers' enrolment codes by email (0034): SES with the instance's role,
 	// or off (the slip still works; issuing by email answers 503).
-	if cfg.Email == "ses" {
+	// Or smtp (2026-12-03): the mail account the wallet's kind of sender uses.
+	switch cfg.Email {
+	case "ses":
 		sender, err := email.NewSES(ctx, cfg.AWSRegion, cfg.EmailFrom, log)
+		if err != nil {
+			log.Error("email sender", "err", err)
+			os.Exit(1)
+		}
+		deps.Email = sender
+	case "smtp":
+		sender, err := email.NewSMTP(email.SMTPConfig{Host: cfg.MailHost, Port: cfg.MailPort,
+			Username: cfg.MailUsername, Password: cfg.MailPassword, From: cfg.EmailFrom, Log: log})
 		if err != nil {
 			log.Error("email sender", "err", err)
 			os.Exit(1)

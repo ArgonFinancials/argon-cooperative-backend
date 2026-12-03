@@ -68,7 +68,16 @@ case ${ARGON_EMAIL:-} in
     email_env="ARGON_EMAIL=ses
 EMAIL_FROM=${EMAIL_FROM}
 AWS_REGION=${AWS_REGION}" ;;
-  *) die "ARGON_EMAIL must be ses or off: add ARGON_EMAIL=off to $ARGON_ENV until SES is set up (deploy/README.md, a new key on an existing instance)" ;;
+  smtp) # the mail account the wallet's kind of sender uses (2026-12-03)
+    require_env EMAIL_FROM MAIL_HOST MAIL_PORT MAIL_USERNAME MAIL_PASSWORD
+    [[ $MAIL_PORT =~ ^[0-9]+$ && $MAIL_PORT != 465 ]] || die "MAIL_PORT must be a port number, and not 465 (TLS-first): use 587"
+    email_env="ARGON_EMAIL=smtp
+EMAIL_FROM=${EMAIL_FROM}
+MAIL_HOST=${MAIL_HOST}
+MAIL_PORT=${MAIL_PORT}
+MAIL_USERNAME=${MAIL_USERNAME}
+MAIL_PASSWORD=${MAIL_PASSWORD}" ;;
+  *) die "ARGON_EMAIL must be smtp, ses or off: add ARGON_EMAIL=off to $ARGON_ENV until a sender is set up (deploy/README.md, a new key on an existing instance)" ;;
 esac
 cat > /etc/argon/argon.env <<EOF
 DATABASE_URL=postgres://argon_app:${ARGON_APP_PASSWORD}@postgres:5432/${ARGON_DB}?sslmode=disable

@@ -3,8 +3,9 @@ package main
 // The operator's one-shot (deploy/44-staff.sh code, 0050): a staff account's
 // enrolment code, emailed to the account's own address. The code arrives on
 // stdin (never an argument, so never in ps or a shell's history); the
-// address is STAFF_EMAIL_TO; SES is EMAIL_FROM in AWS_REGION, as the API's
-// own sender. Prints SES's message id on success. Nothing is stored here: the
+// address is STAFF_EMAIL_TO; the sender is the API's own (ARGON_EMAIL: smtp
+// with the MAIL_* account, or SES in AWS_REGION; EMAIL_FROM either way).
+// Prints the message id on success. Nothing is stored here: the
 // script records the send, as the API records a member's.
 //
 //	echo CODE | STAFF_EMAIL_TO=a@b.c EMAIL_FROM=... AWS_REGION=... argon-api staff-code-email
@@ -19,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,14 +37,25 @@ func runStaffCodeEmail() int {
 		fmt.Fprintln(os.Stderr, "staff-code-email: an enrolment code on stdin, and STAFF_EMAIL_TO")
 		return 2
 	}
-	if os.Getenv("ARGON_EMAIL") != "ses" {
-		fmt.Fprintln(os.Stderr, "staff-code-email: ARGON_EMAIL is not ses on this server: no code can be emailed (deploy/README.md, email)")
-		return 2
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	sender, err := email.NewSES(ctx, os.Getenv("AWS_REGION"), os.Getenv("EMAIL_FROM"), log)
+	var sender email.Sender
+	var err error
+	switch os.Getenv("ARGON_EMAIL") {
+	case "ses":
+		sender, err = email.NewSES(ctx, os.Getenv("AWS_REGION"), os.Getenv("EMAIL_FROM"), log)
+	case "smtp": // the mail account (2026-12-03), as the API's own sender
+		port, _ := strconv.Atoi(os.Getenv("MAIL_PORT"))
+		var s *email.SMTP
+		if s, err = email.NewSMTP(email.SMTPConfig{Host: os.Getenv("MAIL_HOST"), Port: port, Username: os.Getenv("MAIL_USERNAME"),
+			Password: os.Getenv("MAIL_PASSWORD"), From: os.Getenv("EMAIL_FROM"), Log: log}); err == nil {
+			sender = s
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "staff-code-email: ARGON_EMAIL is not smtp or ses on this server: no code can be emailed (deploy/README.md, email)")
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "staff-code-email:", err)
 		return 2

@@ -131,7 +131,9 @@ SHOWN
   # Sent by the API image; the code on stdin, never an argument.
   mail() {
     if [[ -n ${STAFF_MAILER:-} ]]; then STAFF_EMAIL_TO="$email" "$STAFF_MAILER"
+    # Names only (-e NAME): the values, the mail password among them, never on a command line.
     else STAFF_EMAIL_TO="$email" docker run -i --rm -e STAFF_EMAIL_TO -e ARGON_EMAIL -e EMAIL_FROM -e AWS_REGION \
+           -e MAIL_HOST -e MAIL_PORT -e MAIL_USERNAME -e MAIL_PASSWORD \
            "$(api_image || echo no-running-api-container)" staff-code-email; fi
   }
   read -r code digest < <(draw) || true

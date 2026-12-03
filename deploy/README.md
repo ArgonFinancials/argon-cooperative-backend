@@ -19,7 +19,7 @@ server with `ARGON_HOST=1`), or `host` (a native server install).
 | `40-migrate.sh` | all | Migrate as argon_migrator, then `sql/grants.sql`. Host: backup first, `--confirm`. |
 | `50-backup.sh` | all | pg_dump + same-snapshot manifest → `BACKUP_STORE`, read back and checksummed. |
 | `60-restore.sh` | all | `--drill`: restore to scratch, compare manifest, run Tier 1 probe, drop. `--into DB --confirm`: real recovery. |
-| `44-staff.sh` | server | Creates and ends Argon's staff accounts (0049): never in the app. `list` says how many super admins there are; ending one that would leave fewer than two is refused. `code` emails a staff account the one-time code that sets its PIN (0050; `--reset` clears a forgotten one first): needs `ARGON_EMAIL=ses`. |
+| `44-staff.sh` | server | Creates and ends Argon's staff accounts (0049): never in the app. `list` says how many super admins there are; ending one that would leave fewer than two is refused. `code` emails a staff account the one-time code that sets its PIN (0050; `--reset` clears a forgotten one first): needs `ARGON_EMAIL=smtp` or `ses`. |
 | `46-create-society.sh` | server | Founds a society on its founding resolution (0023): the three quorums, the standard chart, a head office. Refuses while `BACKUP_STORE` is not `s3://` or the newest passing drill is over 8 days old. |
 | `47-founding-officer.sh` | server | Appoints a founding officer on the founding resolution (0027) while the society is a prospect, draws their enrolment code with the API image, and prints the slip once. A rerun never reprints; `--reissue` voids and replaces. |
 | `69-prune-staff-reads.sh` | server | Prunes the record of staff reads past three years (0049), daily from the freshness timer; an alert when it cannot run. |
@@ -162,15 +162,31 @@ sudo grep -qE '^ARGON_VFD_WEBHOOK=(hmac|unsigned|off)$' "$F" || { sudo sed -i '/
 sudo grep -c '^ARGON_WALLET_PASSWORD=' "$F"; sudo grep '^ARGON_VFD=\|^ARGON_VFD_WEBHOOK=' "$F"   # 1, and two lines
 ```
 
-`ARGON_EMAIL` (2026-11-20, officers' enrolment codes by email, 0034) is the fifth. A decision, not a secret: `off` until SES is set up (below). With `off` the slip works as before and issuing by email answers 503 `email_unavailable`; the officer's screen hides the choice.
+`ARGON_EMAIL` (2026-11-20, officers' enrolment codes by email, 0034) is the fifth. A decision, not a secret: `off` until a sender is set up (below: `smtp`, the mail account, or `ses`). With `off` the slip works as before and issuing by email answers 503 `email_unavailable`; the officer's screen hides the choice.
 
 ```bash
 F=/etc/argon/deploy.env
-sudo grep -qE '^ARGON_EMAIL=(ses|off)$' "$F" || { sudo sed -i '/^ARGON_EMAIL=/d' "$F"; echo "ARGON_EMAIL=off" | sudo tee -a "$F" >/dev/null; }
+sudo grep -qE '^ARGON_EMAIL=(smtp|ses|off)$' "$F" || { sudo sed -i '/^ARGON_EMAIL=/d' "$F"; echo "ARGON_EMAIL=off" | sudo tee -a "$F" >/dev/null; }
 sudo grep '^ARGON_EMAIL=' "$F"   # must print one line
 ```
 
-### Enrolment codes by email: setting up SES
+### Codes by email through a mail account (smtp, 2026-12-03): the usual way
+
+The decision (2026-12-03): codes by email go through an ordinary SMTP mail account, the same kind the wallet already sends with. Nothing to set up in AWS. The sender speaks STARTTLS on port 587 and refuses a server that does not offer it, so the password never crosses the wire in clear. Port 465 is refused, with the reason. Tests: suite `smtp`.
+
+Five lines in `/etc/argon/deploy.env`. Enter the password at a hidden prompt; `%q` quotes it so a `$` or a space survives the file being sourced:
+
+```bash
+F=/etc/argon/deploy.env
+sudo sed -i '/^ARGON_EMAIL=/d;/^EMAIL_FROM=/d;/^MAIL_HOST=/d;/^MAIL_PORT=/d;/^MAIL_USERNAME=/d;/^MAIL_PASSWORD=/d' "$F"
+printf '%s\n' 'ARGON_EMAIL=smtp' 'EMAIL_FROM=no-reply@example.com' 'MAIL_HOST=smtp.example.com' 'MAIL_PORT=587' 'MAIL_USERNAME=no-reply@example.com' | sudo tee -a "$F" >/dev/null
+read -rsp 'Mail password: ' P; echo; printf 'MAIL_PASSWORD=%q\n' "$P" | sudo tee -a "$F" >/dev/null; unset P
+sudo grep -E '^(ARGON_EMAIL|EMAIL_FROM|MAIL_HOST|MAIL_PORT|MAIL_USERNAME)=' "$F"; sudo grep -c '^MAIL_PASSWORD=.' "$F"   # five lines, then 1
+```
+
+`EMAIL_FROM` is one bare address the account may send from. Most providers allow only the account's own address. Then deploy, so the API reads the lines. `44-staff.sh code` reads them straight away.
+
+### Enrolment codes by email: setting up SES (the alternative)
 
 The API sends with Amazon SES (sesv2 `SendEmail`), signed by the instance's own role: no key is stored anywhere. Until every step here is done, keep `ARGON_EMAIL=off`.
 

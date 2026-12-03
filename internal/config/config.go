@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -32,8 +33,14 @@ type Config struct {
 	// The enrolment code sender for officers (internal/email, 0034):
 	// ARGON_EMAIL, ses or off, no default; ses needs EMAIL_FROM (the verified
 	// sender address) and AWS_REGION. The credentials are the instance's role.
+	// smtp (2026-12-03): an ordinary SMTP mail account, the wallet's kind:
+	// MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD, and EMAIL_FROM.
 	Email                string
 	EmailFrom, AWSRegion string
+	MailHost             string
+	MailPort             int
+	MailUsername         string
+	MailPassword         string
 }
 
 func Load() (Config, error) {
@@ -115,8 +122,22 @@ func (c *Config) loadEmail() error {
 			return fmt.Errorf("ARGON_EMAIL=ses: AWS_REGION must be set (the SES region the sender is verified in)")
 		}
 		return nil
+	case "smtp":
+		c.EmailFrom = os.Getenv("EMAIL_FROM")
+		c.MailHost, c.MailUsername, c.MailPassword = os.Getenv("MAIL_HOST"), os.Getenv("MAIL_USERNAME"), os.Getenv("MAIL_PASSWORD")
+		port, err := strconv.Atoi(os.Getenv("MAIL_PORT"))
+		switch {
+		case c.MailHost == "" || c.MailUsername == "" || c.MailPassword == "" || err != nil || port <= 0:
+			return fmt.Errorf("ARGON_EMAIL=smtp: MAIL_HOST, MAIL_PORT, MAIL_USERNAME and MAIL_PASSWORD must all be set (the mail account's settings)")
+		case port == 465:
+			return fmt.Errorf("ARGON_EMAIL=smtp: MAIL_PORT 465 is TLS-first, which the sender does not speak: use 587 (STARTTLS)")
+		case !strings.Contains(c.EmailFrom, "@") || strings.ContainsAny(c.EmailFrom, " ,;<>"):
+			return fmt.Errorf("ARGON_EMAIL=smtp: EMAIL_FROM must be one bare sender address the mail account may send from")
+		}
+		c.MailPort = port
+		return nil
 	}
-	return fmt.Errorf("ARGON_EMAIL must be set to ses or off (deploy/README.md, a new key on an existing instance)")
+	return fmt.Errorf("ARGON_EMAIL must be set to smtp, ses or off (deploy/README.md, a new key on an existing instance)")
 }
 
 func envOr(key, fallback string) string {

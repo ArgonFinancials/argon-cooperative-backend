@@ -326,7 +326,7 @@ func TestApiEmail10_TheConfigurationNamesTheSender(t *testing.T) {
 	t.Setenv("ARGON_VFD_WEBHOOK", "off")
 	t.Setenv("ARGON_SMS", "refusing")
 	for _, c := range []struct{ mode, from, region, what string }{
-		{"", "", "", "no ARGON_EMAIL"}, {"smtp", "", "", "an unknown sender"},
+		{"", "", "", "no ARGON_EMAIL"}, {"sendmail", "", "", "an unknown sender"},
 		{"ses", "", "eu-west-1", "ses with no EMAIL_FROM"}, {"ses", "codes@example.com", "", "ses with no AWS_REGION"},
 	} {
 		t.Setenv("ARGON_EMAIL", c.mode)
@@ -346,5 +346,31 @@ func TestApiEmail10_TheConfigurationNamesTheSender(t *testing.T) {
 	t.Setenv("ARGON_EMAIL", "off")
 	if cfg, err = loadConfig(); err != nil || cfg.Email != "off" {
 		t.Fatalf("REFUSED — off: %v", err)
+	}
+	// smtp (2026-12-03): the mail account, every setting named; 465 refused.
+	full := map[string]string{"ARGON_EMAIL": "smtp", "EMAIL_FROM": "codes@example.com", "MAIL_HOST": "smtp.example.com",
+		"MAIL_PORT": "587", "MAIL_USERNAME": "codes@example.com", "MAIL_PASSWORD": "not-a-secret"}
+	set := func(change map[string]string) {
+		for k, v := range full {
+			t.Setenv(k, v)
+		}
+		for k, v := range change {
+			t.Setenv(k, v)
+		}
+	}
+	for what, change := range map[string]map[string]string{
+		"no MAIL_HOST": {"MAIL_HOST": ""}, "no MAIL_PORT": {"MAIL_PORT": ""}, "a MAIL_PORT not a number": {"MAIL_PORT": "smtp"},
+		"no MAIL_USERNAME": {"MAIL_USERNAME": ""}, "no MAIL_PASSWORD": {"MAIL_PASSWORD": ""}, "no EMAIL_FROM": {"EMAIL_FROM": ""},
+		"MAIL_PORT 465": {"MAIL_PORT": "465"}, "an EMAIL_FROM with a name": {"EMAIL_FROM": "Argon <codes@example.com>"},
+	} {
+		set(change)
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "MAIL_") && !strings.Contains(err.Error(), "EMAIL_FROM") {
+			t.Fatalf("STARTED — smtp with %s: the configuration loaded (%v); it must refuse, naming what is wrong", what, err)
+		}
+	}
+	set(nil)
+	cfg, err = loadConfig()
+	if err != nil || cfg.Email != "smtp" || cfg.MailHost != "smtp.example.com" || cfg.MailPort != 587 || cfg.MailUsername != "codes@example.com" || cfg.MailPassword != "not-a-secret" || cfg.EmailFrom != "codes@example.com" {
+		t.Fatalf("REFUSED — smtp with every setting: %v (%+v)", err, cfg.Email)
 	}
 }

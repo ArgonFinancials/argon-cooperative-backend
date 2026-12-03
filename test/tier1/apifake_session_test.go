@@ -79,6 +79,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,8 +175,18 @@ func loadConfig() (config.Config, error) {
 		if c.AWSRegion == "" && brk != "ses_region_optional" {
 			return c, errors.New("ARGON_EMAIL=ses: AWS_REGION must be set")
 		}
+	case "smtp": // the mail account (2026-12-03)
+		c.EmailFrom, c.MailHost, c.MailUsername, c.MailPassword = os.Getenv("EMAIL_FROM"), os.Getenv("MAIL_HOST"), os.Getenv("MAIL_USERNAME"), os.Getenv("MAIL_PASSWORD")
+		port, perr := strconv.Atoi(os.Getenv("MAIL_PORT"))
+		if c.MailHost == "" || c.MailUsername == "" || (c.MailPassword == "" && brk != "smtp_password_optional") || perr != nil || port <= 0 || port == 465 {
+			return c, errors.New("ARGON_EMAIL=smtp: MAIL_HOST, MAIL_PORT (not 465), MAIL_USERNAME and MAIL_PASSWORD must all be set")
+		}
+		if !strings.Contains(c.EmailFrom, "@") || strings.ContainsAny(c.EmailFrom, " ,;<>") {
+			return c, errors.New("ARGON_EMAIL=smtp: EMAIL_FROM must be one bare address")
+		}
+		c.MailPort = port
 	default:
-		return c, errors.New("ARGON_EMAIL must be set to ses or off")
+		return c, errors.New("ARGON_EMAIL must be set to smtp, ses or off")
 	}
 	// The SMS sender, with an auth service (2026-10-28).
 	if os.Getenv("AUTH_DATABASE_URL") == "" {
