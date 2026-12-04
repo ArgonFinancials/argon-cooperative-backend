@@ -147,7 +147,12 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 			return api.IssueEnrolmentCode409JSONResponse{Code: "second_signatory_needed", Message: "you issued the first half; a different current signatory issues the other"}, nil
 		}
 	}
-	delivery := "slip"
+	var hasEmail bool
+	f.db.QueryRow(ctx, `SELECT email IS NOT NULL FROM members WHERE id = $1`, member).Scan(&hasEmail)
+	delivery := "sms"
+	if hasEmail {
+		delivery = "email"
+	}
 	if req.Body.Delivery != nil {
 		delivery = string(*req.Body.Delivery)
 	}
@@ -174,6 +179,13 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 			return api.IssueEnrolmentCode409JSONResponse{Code: "email_set_by_you", Message: "another officer emails it"}, nil
 		}
 	}
+	if delivery == "sms" {
+		var mine bool
+		f.db.QueryRow(ctx, `SELECT $2::uuid IN (SELECT member_phone_setters($1))`, member, caller).Scan(&mine)
+		if mine && f.brk != "sms_setter_db" {
+			return api.IssueEnrolmentCode409JSONResponse{Code: "phone_set_by_you", Message: "another officer texts it"}, nil
+		}
+	}
 	var shown, sentTo string
 	var sent *string
 	var sendErr error
@@ -191,8 +203,10 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 			text, d := svc.NewEnrolmentHalf()
 			out.Kind, out.Complete, shown = api.SecondHalf, true, text
 			if f.brk == "issue_second_sees_first" {
+				// 0054: nobody is shown a half; the break answers the first to the second issuer.
 				if first, ok := fakeHalves.Load(pending); ok {
-					shown = text + " " + first.(string)
+					f1 := first.(string)
+					out.SentTo = &f1
 				}
 			}
 			id = pending
@@ -216,13 +230,19 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 				return err
 			}
 		}
-		if delivery == "slip" || f.brk == "email_slip_shown" {
-			out.Slip = &shown
-		}
-		if delivery == "slip" {
-			return nil
-		}
 		sentTo = deref(sent)
+		if f.brk == "email_slip_shown" {
+			out.SentTo = &shown
+		}
+		if delivery == "sms" {
+			res, _ := testNoticeSMS.Send(ctx, sentTo, "Argon: your code is "+shown+". Set your 6-digit PIN.")
+			if res.Outcome != auth.SendAccepted {
+				sendErr = errors.New("sms not accepted")
+				return sendErr
+			}
+			_, err := x.Exec(ctx, `INSERT INTO enrolment_sms_sends (code_id, sent_to, outcome) VALUES ($1, $2, 'accepted')`, id, sentTo)
+			return err
+		}
 		pid, err := testMail.Send(ctx, email.Message{To: sentTo, Subject: "Your Argon enrolment code", Text: "Your enrolment code: " + shown})
 		if err != nil {
 			sendErr = err
@@ -235,6 +255,9 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 			member, id, string(out.Kind), sentTo, pid)
 		return err
 	})
+	if sendErr != nil && delivery == "sms" {
+		return api.IssueEnrolmentCode502JSONResponse{Code: "sms_not_sent", Message: "not sent; nothing issued"}, nil
+	}
 	if sendErr != nil && f.brk != "email_issued_unsent" {
 		f.db.Exec(ctx, `INSERT INTO email_sends (member_id, kind, sent_to, outcome, detail) VALUES ($1, $2, $3, 'failed', $4)`, member, string(out.Kind), sentTo, sendErr.Error())
 		return api.IssueEnrolmentCode502JSONResponse{Code: "email_not_sent", Message: "not sent; nothing issued"}, nil
@@ -255,8 +278,8 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 	}
 	out.CodeId, out.ExpiresAt = uuid.MustParse(id), expires
 	out.Delivery = api.EnrolmentSlipDelivery(delivery)
-	if delivery == "email" {
-		m := email.Masked(sentTo)
+	if out.SentTo == nil {
+		m := fakeMasked(delivery, sentTo)
 		if f.brk == "email_unmasked" {
 			m = sentTo
 		}
@@ -296,7 +319,7 @@ func (f *fakeAPI) GetEnrolmentCodes(ctx context.Context, req api.GetEnrolmentCod
 		return nil, err
 	}
 	defer rows.Close()
-	out := api.GetEnrolmentCodes200JSONResponse{Codes: []api.EnrolmentCodeRecord{}, EmailDelivery: !f.noEmail || f.brk == "history_email_always"}
+	out := api.GetEnrolmentCodes200JSONResponse{Codes: []api.EnrolmentCodeRecord{}, EmailDelivery: !f.noEmail || f.brk == "history_email_always", SmsDelivery: true}
 	for rows.Next() {
 		var r api.EnrolmentCodeRecord
 		var state, d, delivery string
@@ -309,7 +332,7 @@ func (f *fakeAPI) GetEnrolmentCodes(ctx context.Context, req api.GetEnrolmentCod
 		dl := api.EnrolmentCodeRecordDelivery(delivery)
 		r.Delivery = &dl
 		if sentTo != nil {
-			m := email.Masked(*sentTo)
+			m := fakeMasked(delivery, *sentTo)
 			if f.brk == "history_sent_to_unmasked" {
 				m = *sentTo
 			}

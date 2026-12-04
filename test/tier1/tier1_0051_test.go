@@ -96,6 +96,10 @@ func TestInAppActs04_NoOfficersActSendsACodeByText(t *testing.T) {
 	// rule stands in the way.
 	_, err := issueBy(t, issueSpec{actor: w.officer, actMember: w.personMem, user: w.person, member: w.personMem, digest: d,
 		extraCol: ", delivery", extra: ", 'sms'"})
+	if noSlips(t) { // 0054 (2026-12-04): officers send codes by SMS now
+		accepted(t, err, "an officer's act sending a code by SMS, as 0054 has it")
+		return
+	}
 	refused(t, err, "an officer's act sending a code by SMS", refusedAs("enrolment_sms_by_operator"))
 }
 

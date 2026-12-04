@@ -506,5 +506,14 @@ BEGIN
   END IF;
 END $$;
 
+-- 0054: NOTHING HANDWRITTEN. Before issuing an officer's code by SMS, the
+-- app asks who recorded the member's phone (that officer does not text it).
+DO $$
+BEGIN
+  IF to_regprocedure('member_phone_setters(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION member_phone_setters(UUID) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

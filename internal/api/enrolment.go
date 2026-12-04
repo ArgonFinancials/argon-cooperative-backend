@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,12 +97,23 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 		return IssueEnrolmentCode400JSONResponse{Code: "bad_request", Message: "a body is required"}, nil
 	}
 	caller := callerOf(ctx)
-	delivery := "slip"
+	// 0054: nothing handwritten. To the member's own email, else by SMS to
+	// their own phone; the issuer never sees the code.
+	var societyName string
+	var addr, setter, phone *string
+	if err := s.db.QueryRow(ctx, `SELECT m.email, a.actor_user_id::text, nullif(btrim(m.phone), ''), s.registered_name FROM members m JOIN societies s ON s.id = m.society_id
+		LEFT JOIN credential_acts a ON a.id = m.email_set_by_act WHERE m.id = $1`, member).Scan(&addr, &setter, &phone, &societyName); err != nil {
+		return nil, err
+	}
+	delivery := "sms"
+	if addr != nil {
+		delivery = "email"
+	}
 	if req.Body.Delivery != nil {
 		delivery = string(*req.Body.Delivery)
 	}
-	if delivery != "slip" && delivery != "email" {
-		return IssueEnrolmentCode400JSONResponse{Code: "bad_request", Message: "delivery is slip or email"}, nil
+	if delivery != "email" && delivery != "sms" {
+		return IssueEnrolmentCode400JSONResponse{Code: "bad_request", Message: "delivery is email or sms"}, nil
 	}
 
 	// A signatory's code waiting for its second half: the one who issued the
@@ -124,24 +136,34 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 		}
 	}
 
-	// By email: everything that needs nothing drawn, before the transaction
-	// opens (no refusal spends the proof either way: a refusal rolls it back).
-	var societyName string
-	if delivery == "email" {
+	// Everything that needs nothing drawn, before the transaction opens (no
+	// refusal spends the proof either way: a refusal rolls it back).
+	switch delivery {
+	case "email":
 		if s.email == nil {
 			return IssueEnrolmentCode503JSONResponse(Problem{Code: "email_unavailable",
-				Message: "This server cannot send email yet (no sender is configured): issue the code on a slip. Nothing was issued."}), nil
-		}
-		var addr, setter *string
-		if err := s.db.QueryRow(ctx, `SELECT m.email, a.actor_user_id::text, s.registered_name FROM members m JOIN societies s ON s.id = m.society_id
-			LEFT JOIN credential_acts a ON a.id = m.email_set_by_act WHERE m.id = $1`, member).Scan(&addr, &setter, &societyName); err != nil {
-			return nil, err
+				Message: "This server cannot send email yet (no sender is configured): send the code by SMS. Nothing was issued."}), nil
 		}
 		if addr == nil {
 			return noEmail(), nil
 		}
 		if setter != nil && *setter == caller {
 			return emailSetByYou(), nil
+		}
+	case "sms":
+		if s.sms == nil {
+			return IssueEnrolmentCode503JSONResponse(Problem{Code: "sms_unavailable",
+				Message: "This server cannot send SMS yet (no sender is configured). Nothing was issued."}), nil
+		}
+		if phone == nil {
+			return IssueEnrolmentCode422JSONResponse{Code: "no_phone", Message: "This member has no phone recorded. Nothing was issued."}, nil
+		}
+		var mine bool
+		if err := s.db.QueryRow(ctx, `SELECT $2::uuid IN (SELECT member_phone_setters($1))`, member, caller).Scan(&mine); err != nil {
+			return nil, err
+		}
+		if mine {
+			return phoneSetByYou(), nil
 		}
 	}
 
@@ -178,17 +200,23 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 		if err != nil {
 			return err
 		}
-		if delivery == "slip" {
-			out.Slip = &text
-			return nil
-		}
 		// The address is the one the database recorded (the member's own),
 		// never one this request named; sent inside the transaction, so a code
 		// that was not sent was never issued.
 		if sent == nil {
-			return errors.New("enrolment: an emailed code with no address recorded")
+			return errors.New("enrolment: a code with no address recorded")
 		}
 		sentTo = *sent
+		if delivery == "sms" {
+			res, err := s.sms.Send(ctx, sentTo, enrolmentSMS(societyName, string(out.Kind), text, s.appOrigin))
+			if err != nil || res.Outcome != auth.SendAccepted {
+				sendErr = fmt.Errorf("sms not accepted: %v %s", err, res.Outcome)
+				return sendErr
+			}
+			_, err = x.Exec(ctx, `INSERT INTO enrolment_sms_sends (code_id, sent_to, outcome, provider_message_id) VALUES ($1, $2, 'accepted', $3)`,
+				id, sentTo, nilIfEmpty(res.MessageID))
+			return err
+		}
 		pid, err := s.email.Send(ctx, enrolmentEmail(sentTo, societyName, string(out.Kind), text, s.appOrigin))
 		if err != nil {
 			sendErr = err
@@ -198,6 +226,11 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 			member, id, string(out.Kind), sentTo, pid)
 		return err
 	})
+	if sendErr != nil && delivery == "sms" {
+		s.log.WarnContext(ctx, "an officer's code NOT sent by SMS; nothing issued", "member", member, "err", sendErr)
+		return IssueEnrolmentCode502JSONResponse{Code: "sms_not_sent",
+			Message: "The SMS could not be sent, so nothing was issued and your PIN proof is still good. Try again."}, nil
+	}
 	if sendErr != nil {
 		// Nothing was issued (the transaction rolled back); the failure is recorded.
 		if _, err := s.db.Exec(ctx, `INSERT INTO email_sends (member_id, kind, sent_to, outcome, detail)
@@ -205,7 +238,7 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 			s.log.ErrorContext(ctx, "recording a failed email send", "err", err)
 		}
 		return IssueEnrolmentCode502JSONResponse{Code: "email_not_sent",
-			Message: "The email could not be sent, so nothing was issued and your PIN proof is still good. Try again, or issue a slip."}, nil
+			Message: "The email could not be sent, so nothing was issued and your PIN proof is still good. Try again, or send it by SMS."}, nil
 	}
 	if err != nil {
 		switch c := refusedBy(err); {
@@ -223,26 +256,47 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 			return emailSetByYou(), nil
 		case c == "enrolment_email_needs_address":
 			return noEmail(), nil
+		case c == "enrolment_sms_set_by_issuer": // the phone changed between our read and our write
+			return phoneSetByYou(), nil
+		case c == "enrolment_sms_needs_phone":
+			return IssueEnrolmentCode422JSONResponse{Code: "no_phone", Message: "This member has no phone recorded. Nothing was issued."}, nil
 		}
 		return nil, err
 	}
 	out.CodeId, out.ExpiresAt = uuidOf(id), expires
 	out.Delivery = EnrolmentSlipDelivery(delivery)
-	if delivery == "email" {
-		m := email.Masked(sentTo)
-		out.SentTo = &m
-	}
+	m := maskedTo(delivery, sentTo)
+	out.SentTo = &m
 	return out, nil
 }
 
 func noEmail() IssueEnrolmentCode422JSONResponse {
 	return IssueEnrolmentCode422JSONResponse{Code: "no_email",
-		Message: "This member has no email recorded. The secretary sets it, or issue the code on a slip."}
+		Message: "This member has no email recorded. The secretary sets it, or send the code by SMS."}
 }
 
 func emailSetByYou() IssueEnrolmentCode409JSONResponse {
 	return IssueEnrolmentCode409JSONResponse{Code: "email_set_by_you",
-		Message: "You set this member's email, so another officer sends their code by email. You may still issue it on a slip."}
+		Message: "You set this member's email, so another officer sends their code by email. You may still send it by SMS."}
+}
+
+func phoneSetByYou() IssueEnrolmentCode409JSONResponse {
+	return IssueEnrolmentCode409JSONResponse{Code: "phone_set_by_you",
+		Message: "You recorded this member's phone, so another officer sends their code by SMS."}
+}
+
+// enrolmentSMS: the text a member receives: the code (or which half), once,
+// within 72 hours, to set their own PIN; Argon never asks for it.
+func enrolmentSMS(society, kind, code, appOrigin string) string {
+	where := "the Argon app"
+	if appOrigin != "" {
+		where = appOrigin + "/activate"
+	}
+	what := "Your Argon code: " + code
+	if kind != string(Whole) {
+		what = "HALF of your Argon code: " + code + " (the other half comes in another text)"
+	}
+	return fmt.Sprintf("%s, for %s. Use once within 72 hrs at %s to set your 6-digit PIN. Never share it.", what, society, where)
 }
 
 // enrolmentEmail: the message an officer receives. It names the society and
@@ -292,7 +346,7 @@ func (s *server) GetEnrolmentCodes(ctx context.Context, req GetEnrolmentCodesReq
 		return nil, err
 	}
 	defer rows.Close()
-	out := GetEnrolmentCodes200JSONResponse{Codes: []EnrolmentCodeRecord{}, EmailDelivery: s.email != nil}
+	out := GetEnrolmentCodes200JSONResponse{Codes: []EnrolmentCodeRecord{}, EmailDelivery: s.email != nil, SmsDelivery: s.sms != nil}
 	for rows.Next() {
 		var r EnrolmentCodeRecord
 		var state string
@@ -307,7 +361,7 @@ func (s *server) GetEnrolmentCodes(ctx context.Context, req GetEnrolmentCodesReq
 		dl := EnrolmentCodeRecordDelivery(delivery)
 		r.Delivery = &dl
 		if sentTo != nil {
-			m := email.Masked(*sentTo)
+			m := maskedTo(delivery, *sentTo)
 			r.SentTo = &m
 		}
 		r.State, r.WrongTries = EnrolmentCodeRecordState(state), int(tries)

@@ -66,11 +66,43 @@ func (w *enrolAPI) codesPath(society *soc, member string) string {
 	return "/societies/" + society.id + "/members/" + member + "/enrolment-codes"
 }
 
-// issue: `as` takes their own step-up for enrolment_issue and issues `member` a code.
+// issue: `as` takes their own step-up for enrolment_issue and issues `member`
+// a code (0054: sent by SMS to the member's own phone, never shown). The code
+// is never in the answer; this reads it from the text the member received and
+// hands it back as "slip", so the tests below enrol with what the member got.
 func (w *enrolAPI) issue(t *testing.T, as signer, society *soc, member string) resp {
 	t.Helper()
-	return postJSON(t, w.srv, w.codesPath(society, member), signIn(t, as.user), map[string]string{"pinProofId": stepUp(t, as.user, "enrolment_issue")})
+	r := postJSON(t, w.srv, w.codesPath(society, member), signIn(t, as.user), map[string]string{"pinProofId": stepUp(t, as.user, "enrolment_issue")})
+	if r.status != http.StatusCreated {
+		return r
+	}
+	var phone string
+	fixture(t, db.QueryRow(bg(), `SELECT phone FROM members WHERE id = $1`, member).Scan(&phone), "the member's phone")
+	texts := testNoticeSMS.to(phone)
+	if len(texts) == 0 {
+		t.Fatalf("NOT SENT — the code was issued and no text reached the member's phone: %s", r.body)
+	}
+	code := smsCode.FindString(texts[len(texts)-1])
+	if code == "" {
+		t.Fatalf("NO CODE — the member's text carries no code: %q", texts[len(texts)-1])
+	}
+	var m map[string]any
+	fixture(t, json.Unmarshal(r.body, &m), "the answer")
+	for k, v := range m { // every field but the code's id (a UUID can look like a half)
+		if sv, ok := v.(string); ok && k != "codeId" && (smsCode.MatchString(sv) || strings.Contains(sv, strings.ReplaceAll(code, "-", ""))) {
+			t.Fatalf("CODE SHOWN — the officer's answer carries a code, or a half, in %s: %s", k, r.body)
+		}
+	}
+	if m["delivery"] != "sms" {
+		t.Fatalf("NOT BY SMS — a member with no email: %s", r.body)
+	}
+	m["slip"] = code
+	r.body, _ = json.Marshal(m)
+	return r
 }
+
+// smsCode: a whole code or a half, as texted.
+var smsCode = regexp.MustCompile(`[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})?`)
 
 type slipOut struct {
 	CodeID    string `json:"codeId"`

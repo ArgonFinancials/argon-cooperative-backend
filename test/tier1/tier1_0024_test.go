@@ -187,10 +187,10 @@ func TestEnrol02_TheServerSetsThirtyDays(t *testing.T) {
 	id, err := issueBy(t, issueSpec{actor: w.officer, actMember: w.personMem, user: w.person, member: w.personMem, digest: d,
 		extraCol: ", expires_at", extra: ", now() + interval '90 days'"})
 	fixture(t, err, "a code whose client asked for 90 days")
-	var life string
-	fixture(t, db.QueryRow(bg(), `SELECT (expires_at - issued_at)::text FROM enrolment_codes WHERE id = $1`, id).Scan(&life), "its life")
-	if life != "30 days" {
-		t.Fatalf("CLIENT CHOSE — the code lives %s; want the server's 30 days", life)
+	var secs float64
+	fixture(t, db.QueryRow(bg(), `SELECT extract(epoch FROM expires_at - issued_at) FROM enrolment_codes WHERE id = $1`, id).Scan(&secs), "its life")
+	if want := officerSlipLife(t); time.Duration(secs)*time.Second != want {
+		t.Fatalf("CLIENT CHOSE — the code lives %v; want the server's %v", time.Duration(secs)*time.Second, want)
 	}
 }
 
@@ -387,13 +387,14 @@ func TestEnrol16_ACodeExpiresAfterThirtyDays(t *testing.T) {
 		}
 		return *id
 	}
-	a.advance(29 * 24 * time.Hour)
+	life := officerSlipLife(t) // 30 days; 72 hours since 0054 (by SMS)
+	a.advance(life - 24*time.Hour)
 	if try(w.other, onTime) == "" {
-		t.Fatalf("FIXTURE: a code on day 29 refused")
+		t.Fatalf("FIXTURE: a code a day before it ends refused")
 	}
 	a.advance(24*time.Hour + time.Minute)
 	if try(w.person, late) != "" {
-		t.Fatalf("EXPIRED CODE ACCEPTED — a code 30 days and a minute old enrolled")
+		t.Fatalf("EXPIRED CODE ACCEPTED — a code %v and a minute old enrolled", life)
 	}
 }
 

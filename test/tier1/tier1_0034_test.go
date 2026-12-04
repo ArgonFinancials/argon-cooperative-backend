@@ -147,8 +147,8 @@ func TestEmail04_AnEmailedCodeLasts72HoursASlip30Days(t *testing.T) {
 		t.Fatalf("WRONG LIFE — an emailed code lives %v, not 72 hours", life)
 	}
 	sid, _ := w.officerIssues(t, w.other, w.otherMem)
-	if life, _, _ := codeLife(t, sid); life != 30*24*time.Hour {
-		t.Fatalf("WRONG LIFE — a slip lives %v, not 30 days", life)
+	if life, _, _ := codeLife(t, sid); life != officerSlipLife(t) {
+		t.Fatalf("WRONG LIFE — a slip lives %v, not %v", life, officerSlipLife(t))
 	}
 }
 

@@ -2168,9 +2168,8 @@ components:
       properties:
         delivery:
           type: string
-          enum: [slip, email]
-          default: slip
-          description: "slip: the code is shown to its issuer, once, as before. email: the server sends it to the member's recorded email; the issuer never sees it (0034)."
+          enum: [email, sms]
+          description: "email: to the member's recorded email (0034). sms: by SMS to the member's recorded phone (0054). Absent: email when the member has one recorded, else sms. Never a slip: nothing handwritten reaches a member (0054, 2026-12-04). The issuer never sees the code."
         pinProofId:
           type: string
           format: uuid
@@ -2188,16 +2187,10 @@ components:
             signatory's code (0026); this signatory's half, and a second,
             different current signatory issues the other. second_half: that
             other half; the code is now complete.
-        slip:
-          type: string
-          description: |
-            SHOWN ONCE, to its issuer, and never again by any endpoint: the
-            server keeps only digests. whole: XXXX-XXXX-XXXX-XXXX. A half:
-            XXXX-XXXX. Hand it over in person. Absent when delivery is email.
-        delivery: { type: string, enum: [slip, email] }
+        delivery: { type: string, enum: [email, sms] }
         sentTo:
           type: string
-          description: "delivery email only: the address it was sent to, masked (first letter, •••, @domain)."
+          description: "Where it was sent, masked: t•••@domain, or •••• 4567. The code itself is never answered (0054)."
         expiresAt: { type: string, format: date-time }
         complete:
           type: boolean
@@ -2223,8 +2216,8 @@ components:
           type: string
           enum: [reissued, wrong_tries]
         expired: { type: boolean, description: "Live but past its expiry (30 days for a slip, 72 hours for an email): it redeems nothing." }
-        delivery: { type: string, enum: [slip, email] }
-        sentTo: { type: string, description: "delivery email only: the address it was sent to, masked." }
+        delivery: { type: string, enum: [slip, email, sms], description: "slip: issued before 0054 (none since). sms: by text to the member's phone." }
+        sentTo: { type: string, description: "Where it was sent, masked: the email (t•••@domain) or the phone (•••• 4567). Absent for a slip." }
         wrongTries: { type: integer }
         usedAt: { type: string, format: date-time }
         usedDeviceId:
@@ -2234,11 +2227,14 @@ components:
         replaces: { type: string, format: uuid }
     EnrolmentCodeHistory:
       type: object
-      required: [codes, emailDelivery]
+      required: [codes, emailDelivery, smsDelivery]
       properties:
         emailDelivery:
           type: boolean
-          description: "Whether this server can email a code at all (a sender is configured). False: offer the slip only. Says nothing about the member: their MemberSummary.email does."
+          description: "Whether this server can email a code at all (a sender is configured). False: send by SMS. Says nothing about the member: their MemberSummary.email does."
+        smsDelivery:
+          type: boolean
+          description: "Whether this server can send a code by SMS (0054): false when no SMS sender is configured."
         codes:
           type: array
           description: Newest first. Never a code or a digest.
@@ -5494,21 +5490,21 @@ paths:
         Nobody issues their own. A new code voids the member's live one
         (including one waiting for its second half), and the record says so.
 
-        The slip is SHOWN ONCE, in this response, to its issuer. Neither
-        signatory ever sees the other's half: the server keeps only digests.
-
-        delivery "email" (0034, officers who do not meet in person): the server
-        draws the code (or half), sends it to the member's recorded email, and
-        answers sentTo masked; the issuer never sees it. It lives 72 hours. The
-        officer who set that email issues neither the code nor either half. A
-        second half goes the way the first did. The email is sent inside the
-        issuing transaction: if it is not sent, nothing is issued (502).
+        NOTHING HANDWRITTEN (0054, the user, 2026-12-04): the server draws the
+        code (or half) and sends it to the member's recorded email, or by SMS
+        to their recorded phone when no email is recorded (or delivery says
+        sms); it answers sentTo masked, and the issuer never sees the code.
+        It lives 72 hours. The officer who set that email, or recorded that
+        phone, issues neither the code nor either half. A second half goes
+        the way the first did. The message is sent inside the issuing
+        transaction: if it is not sent, nothing is issued (502).
 
         NO REFUSAL SPENDS THE PIN PROOF: it is spent by the act inside the
         issuing transaction, which any refusal rolls back, so the same proof
-        serves a slip after an email refusal. The refusals that need nothing
-        drawn (no_email, email_set_by_you, delivery_mismatch,
-        email_unavailable) are checked before the transaction opens.
+        serves an SMS after an email refusal. The refusals that need nothing
+        drawn (no_email, no_phone, email_set_by_you, phone_set_by_you,
+        delivery_mismatch, email_unavailable, sms_unavailable) are checked
+        before the transaction opens.
       security: [{ session: [] }]
       parameters:
         - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5520,7 +5516,7 @@ paths:
             schema: { $ref: '#/components/schemas/IssueEnrolmentCode' }
       responses:
         '201':
-          description: Issued. Hand the slip over in person.
+          description: Issued and sent; sentTo says where, masked.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/EnrolmentSlip' }
@@ -5545,22 +5541,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
-          description: "second_signatory_needed: this signatory issued the first half; a different signatory issues the other. email_set_by_you: you set or last changed this member's email; another officer issues their emailed code. delivery_mismatch: a second half goes the way its first half went."
+          description: "second_signatory_needed: this signatory issued the first half; a different signatory issues the other. email_set_by_you: you set or last changed this member's email; another officer issues their emailed code. phone_set_by_you: you recorded this member's phone; another officer texts their code. delivery_mismatch: a second half goes the way its first half went."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422':
-          description: "no_email: the member has no email recorded; the secretary sets it (setMemberEmail), or issue a slip."
+          description: "no_email: delivery email, and the member has no email recorded; the secretary sets it (setMemberEmail), or send by SMS. no_phone: by SMS, and the member has no phone recorded."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
         '502':
-          description: "email_not_sent: the email could not be sent; nothing was issued (the transaction was rolled back) and the proof is unspent. Try again, or issue a slip."
+          description: "email_not_sent or sms_not_sent: the message could not be sent; nothing was issued (the transaction was rolled back) and the proof is unspent. Try again."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
         '503':
-          description: "enrolment_unavailable — this server runs without an auth service, which draws the codes. email_unavailable — no email sender is configured on this server (EnrolmentCodeHistory.emailDelivery is false): issue a slip."
+          description: "enrolment_unavailable — this server runs without an auth service, which draws the codes. email_unavailable — no email sender is configured on this server (EnrolmentCodeHistory.emailDelivery is false). sms_unavailable — no SMS sender (smsDelivery is false)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }

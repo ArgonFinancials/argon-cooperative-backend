@@ -185,7 +185,7 @@ func TestApiEmail03_TheOfficerWhoSetTheAddressDoesNotEmailTheCode(t *testing.T) 
 	if n := len(testMail.to(strings.ToLower(addr))); n != 0 || codesFor(t, w.newcomer.member) != 0 {
 		t.Fatalf("ISSUED — the refused request sent %d message(s) or left a code", n)
 	}
-	if r := w.issueBy(t, w.sec, w.newcomer.member, "slip", proof); r.status != http.StatusCreated {
+	if r := w.issueBy(t, w.sec, w.newcomer.member, "sms", proof); r.status != http.StatusCreated {
 		t.Fatalf("SPENT — the same proof could not then issue a slip: %d %s; a refusal must spend nothing", r.status, r.body)
 	}
 }
@@ -216,7 +216,7 @@ func TestApiEmail05_ASendThatFailsIssuesNothingAndIsRecorded(t *testing.T) {
 
 // A server with no sender: issuing by email says so (503), the slip still
 // works, and the history tells the screen email is off.
-func TestApiEmail06_NoSenderSaysSoAndTheSlipStillWorks(t *testing.T) {
+func TestApiEmail06_NoEmailSenderSaysSoAndSMSStillWorks(t *testing.T) {
 	w := newEnrolAPI(t)
 	w.withEmail(t, w.newcomer.member)
 	on := get(t, w.srv, w.codesPath(w.s, w.newcomer.member), signIn(t, w.treas.user))
@@ -229,7 +229,7 @@ func TestApiEmail06_NoSenderSaysSoAndTheSlipStillWorks(t *testing.T) {
 		t.Fatalf("UNSAID — emailDelivery reads %s with a sender and %s without; want true, then false", on.body, off.body)
 	}
 	wantProblem(t, w.issueBy(t, w.treas, w.newcomer.member, "email", ""), http.StatusServiceUnavailable, "email_unavailable", "emailing on a server with no sender")
-	slipOf(t, w.issueBy(t, w.treas, w.newcomer.member, "slip", ""), "a slip on a server with no sender")
+	slipOf(t, w.issueBy(t, w.treas, w.newcomer.member, "sms", ""), "a code by SMS on a server with no email sender")
 }
 
 // A signatory's code by email: two signatories, a half each, both to the
@@ -240,7 +240,7 @@ func TestApiEmail07_ASignatorysHalvesBothGoByEmail(t *testing.T) {
 	addr := strings.ToLower(w.withEmail(t, w.branch.member))
 	a := emailedOf(t, w.issueBy(t, w.chair, w.branch.member, "email", ""), "the chairman's half by email")
 	first := mailedCode(t, addr, 1)
-	wantProblem(t, w.issueBy(t, w.treas, w.branch.member, "slip", ""), http.StatusConflict, "delivery_mismatch", "a second half by slip after an emailed first")
+	wantProblem(t, w.issueBy(t, w.treas, w.branch.member, "sms", ""), http.StatusConflict, "delivery_mismatch", "a second half by SMS after an emailed first")
 	rb := w.issueBy(t, w.treas, w.branch.member, "email", "")
 	b := emailedOf(t, rb, "the treasurer's half by email")
 	second := mailedCode(t, addr, 2)
@@ -259,7 +259,7 @@ func TestApiEmail07_ASignatorysHalvesBothGoByEmail(t *testing.T) {
 func TestApiEmail08_TheHistorySaysHowEachCodeWent(t *testing.T) {
 	w := newEnrolAPI(t)
 	addr := strings.ToLower(w.withEmail(t, w.newcomer.member))
-	slipOf(t, w.issueBy(t, w.treas, w.newcomer.member, "slip", ""), "a slip")
+	slipOf(t, w.issueBy(t, w.treas, w.newcomer.member, "sms", ""), "a code by SMS")
 	emailedOf(t, w.issueBy(t, w.chair, w.newcomer.member, "email", ""), "the reissue by email")
 	code := mailedCode(t, addr, 1)
 	h := get(t, w.srv, w.codesPath(w.s, w.newcomer.member), signIn(t, w.sec.user))
@@ -273,7 +273,7 @@ func TestApiEmail08_TheHistorySaysHowEachCodeWent(t *testing.T) {
 		t.Fatalf("WRONG HISTORY — %d %s", h.status, h.body)
 	}
 	switch {
-	case out.Codes[0].Delivery != "email" || out.Codes[0].SentTo == nil || out.Codes[1].Delivery != "slip" || out.Codes[1].SentTo != nil:
+	case out.Codes[0].Delivery != "email" || out.Codes[0].SentTo == nil || out.Codes[1].Delivery != "sms" || out.Codes[1].SentTo == nil:
 		t.Fatalf("UNSAID — the history reads %s; want the email (newest, with where) then the slip", h.body)
 	case strings.Contains(string(h.body), addr):
 		t.Fatalf("UNMASKED — the history carries the whole address: %s", h.body)

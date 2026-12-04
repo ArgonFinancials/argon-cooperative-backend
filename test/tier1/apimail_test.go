@@ -71,7 +71,7 @@ func apiServerNoEmail(t *testing.T) *httptest.Server {
 		if err != nil {
 			t.Fatalf("FIXTURE: cannot construct the auth service: %v", err)
 		}
-		if h, err = api.NewServer(api.Deps{DB: app, Auth: svc, CSRFKey: testCSRFKey}); err != nil {
+		if h, err = api.NewServer(api.Deps{DB: app, Auth: svc, CSRFKey: testCSRFKey, SMS: testNoticeSMS}); err != nil {
 			t.Fatalf("FIXTURE: cannot construct the API: %v", err)
 		}
 	}
