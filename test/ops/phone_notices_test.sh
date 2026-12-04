@@ -22,15 +22,16 @@ cat >"$W/alert" <<EOF
 EOF
 chmod +x "$W/alert"
 
-# A society and a member to hang the notices on.
+# A society and a member to hang the notices on. Triggers are off, so the
+# Argon ID's prefix and number (0052) are written here, as the trigger would.
 pg_super -d "$db" -q <<'SQL' >/dev/null
 SET session_replication_role = replica;
-INSERT INTO societies (id, code, registered_name, registration_number, state_directorate)
-  VALUES ('00000000-0000-0000-0000-0000000000a1', 'NOTICE', 'Notice Test Cooperative', 'N/1', 'Lagos');
+INSERT INTO societies (id, code, registered_name, registration_number, state_directorate, id_prefix)
+  VALUES ('00000000-0000-0000-0000-0000000000a1', 'NOTICE', 'Notice Test Cooperative', 'N/1', 'Lagos', 'AGNOT');
 INSERT INTO branches (id, society_id, code, name) VALUES ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000a1', 'HQ', 'HQ');
-INSERT INTO members (id, society_id, branch_id, member_number, full_name, phone, status, collection_channel, joined_on)
+INSERT INTO members (id, society_id, branch_id, member_number, full_name, phone, status, collection_channel, joined_on, argon_no, argon_id)
   VALUES ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1',
-          'N-1', 'Member', '+2348099990000', 'active', 'cash', '2020-01-01');
+          'N-1', 'Member', '+2348099990000', 'active', 'cash', '2020-01-01', 1, 'AGNOT-0001');
 SQL
 
 # notice OLD_LAST4 AGO [OUTCOME SENT_AGO]: a change AGO, its old number ending
