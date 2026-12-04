@@ -7,7 +7,7 @@
 //	signature_unchecked     any call passed, signed or not
 //	stale_ok                a call of any age passed
 //	replay_ok               the same signed call passed twice
-//	any_path                any VFD path passed, not only the cooperative's five
+//	any_path                any VFD path passed, not only the cooperative's approved calls
 //	body_rewritten          VFD's answer trimmed on the way back
 //	status_rewritten        VFD's status replaced by 200
 //	retried                 a call VFD did not answer sent again
@@ -17,6 +17,8 @@
 //	time_header_missing     the relay's clock not on its answers
 //	unmarked_refusal        the relay's own refusal not marked as the relay's
 //	rotation_off            only the current key accepted, the previous refused mid-rotation
+//	opening_calls_blocked   the six account-opening calls (approved 2026-12-04) refused
+//	nin_logged              the record holds a NIN (only fields named for a BVN redacted)
 package tier1
 
 import (
@@ -48,10 +50,18 @@ var refAllowed = map[string]bool{
 	"GET /account/enquiry":      true, // the pool's details
 	"GET /account/transactions": true, // an account's history
 	"GET /bank":                 true, // VFD's list of banks (0046, 2026-11-28)
+	// Opening accounts (approved 2026-12-04, exactly these six):
+	"POST /client/tiers/corporate": true, // a society's account (the company route, until VFD says otherwise)
+	"POST /client/tier/individual": true, // a member's account (the wallet's proven spelling)
+	"POST /client/create":          true, // VFD's fallback for a member
+	"POST /client/individual":      true, // another account for VFD's existing client (code 929)
+	"GET /bvn-consent":             true, // VFD's BVN consent link
+	"POST /client/release":         true, // lift the hold once consent is given
 }
 
 // refBodyCap: the most of a request or an answer read (VFD's are a few hundred bytes).
 const refBodyCap = 1 << 20
+
 
 type refRelay struct {
 	cfg    vfdproxy.Config
@@ -121,8 +131,8 @@ func (p *refRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, query := r.URL.EscapedPath(), r.URL.RawQuery
-	if !refAllowed[r.Method+" "+path] && p.brk != "any_path" {
-		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this refRelay passes the cooperative's six VFD calls and nothing else")
+	if (!refAllowed[r.Method+" "+path] || p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path]) && p.brk != "any_path" {
+		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this refRelay passes the cooperative's approved VFD calls and nothing else")
 		return
 	}
 	ts, err := strconv.ParseInt(r.Header.Get(vfdsign.HeaderTime), 10, 64)
@@ -247,6 +257,9 @@ func (p *refRelay) record(r *http.Request, req []byte, start time.Time, id strin
 	if p.brk == "bvn_logged" {
 		e.Request, e.Response = string(req), string(resp)
 	}
+	if p.brk == "nin_logged" {
+		e.Request, e.Response = string(refRedactBVNOnly(req)), string(refRedactBVNOnly(resp))
+	}
 	if p.brk == "token_logged" {
 		e.Request += " AccessToken=" + p.cfg.Token
 	}
@@ -262,7 +275,10 @@ func (p *refRelay) record(r *http.Request, req []byte, start time.Time, id strin
 
 const refRedacted = "[redacted]"
 
-var refBvnKey = regexp.MustCompile(`(?i)bvn`)
+// refBvnKey: a name for a BVN, or (2026-12-04: the company account names a
+// director's) for a NIN. "nin" anywhere in a name: a key such as "remaining"
+// loses its value from the record too, never a NIN.
+var refBvnKey = regexp.MustCompile(`(?i)bvn|nin`)
 
 // refRedactBVN: a copy of a body with the value of every field whose name
 // contains "bvn" (bvn, toBvn, ...) replaced, at any depth, and EVERY OTHER BYTE
@@ -292,7 +308,7 @@ func refRedactBVN(b []byte) []byte {
 	return again
 }
 
-var refBvnInText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
+var refBvnInText = regexp.MustCompile(`(?i)"([^"\\]*(?:bvn|nin)[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
 
 // refClean: no field named for a BVN holds anything but the redaction.
 func refClean(v any) bool {
@@ -355,3 +371,12 @@ func refNewID() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+// refOpening: the six opening calls, for opening_calls_blocked.
+var refOpening = map[string]bool{"POST /client/tiers/corporate": true, "POST /client/tier/individual": true, "POST /client/create": true,
+	"POST /client/individual": true, "GET /bvn-consent": true, "POST /client/release": true}
+
+// refRedactBVNOnly: the redaction before 2026-12-04, BVN fields only, for nin_logged.
+var refBvnOnlyText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
+
+func refRedactBVNOnly(b []byte) []byte { return refBvnOnlyText.ReplaceAll(b, []byte(`"$1":"[redacted]"`)) }

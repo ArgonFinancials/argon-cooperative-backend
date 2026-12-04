@@ -27,5 +27,7 @@ declare -gA SVC_TARGET_OF=(
   [token_logged]='TestVfdProxy07_EveryCallIsRecordedNeverTheBVNNorTheToken'
   [time_header_missing]='TestVfdProxy09_EveryAnswerCarriesTheRelaysClock'
   [unmarked_refusal]='TestVfdProxy02_AnUnsignedOrWronglySignedCallIsRefusedAndVFDNeverAsked'
+  [opening_calls_blocked]='TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded'
+  [nin_logged]='TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded'
   [rotation_off]='TestVfdProxy08_ThePreviousKeyIsAcceptedDuringARotation'
 )

@@ -7,11 +7,11 @@
 // The token that moves money from the pool lives here alone, in this
 // service's own root-only env file. The cooperative's server holds only a key
 // that signs requests to this relay. Someone who takes over the cooperative's
-// server gets six calls, from one address, and nothing portable: no token to
+// server gets the approved calls, from one address, and nothing portable: no token to
 // carry away and use from anywhere else. Approving a second address at VFD
 // would have meant a second copy of the token. That is why the relay exists.
 //
-// WHAT IT ALLOWS: exactly the cooperative's six calls (allowed, below);
+// WHAT IT ALLOWS: exactly the cooperative's approved calls (allowed, below);
 // anything else is refused before it reaches VFD.
 //
 // HOW IT KNOWS THE CALLER: nginx and the security group admit 54.85.168.60
@@ -63,6 +63,13 @@ var allowed = map[string]bool{
 	"GET /account/enquiry":      true, // the pool's details
 	"GET /account/transactions": true, // an account's history
 	"GET /bank":                 true, // VFD's list of banks (0046, 2026-11-28)
+	// Opening accounts (approved 2026-12-04, exactly these six):
+	"POST /client/tiers/corporate": true, // a society's account (the company route, until VFD says otherwise)
+	"POST /client/tier/individual": true, // a member's account (the wallet's proven spelling)
+	"POST /client/create":          true, // VFD's fallback for a member
+	"POST /client/individual":      true, // another account for VFD's existing client (code 929)
+	"GET /bvn-consent":             true, // VFD's BVN consent link
+	"POST /client/release":         true, // lift the hold once consent is given
 }
 
 // bodyCap: the most of a request or an answer read (VFD's are a few hundred bytes).
@@ -146,7 +153,7 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path, query := r.URL.EscapedPath(), r.URL.RawQuery
 	if !allowed[r.Method+" "+path] {
-		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this relay passes the cooperative's six VFD calls and nothing else")
+		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this relay passes the cooperative's approved VFD calls and nothing else")
 		return
 	}
 	ts, err := strconv.ParseInt(r.Header.Get(vfdsign.HeaderTime), 10, 64)
@@ -265,7 +272,10 @@ func (p *relay) record(r *http.Request, req []byte, start time.Time, id string, 
 
 const redacted = "[redacted]"
 
-var bvnKey = regexp.MustCompile(`(?i)bvn`)
+// bvnKey: a name for a BVN, or (2026-12-04: the company account names a
+// director's) for a NIN. "nin" anywhere in a name: a key such as "remaining"
+// loses its value from the record too, never a NIN.
+var bvnKey = regexp.MustCompile(`(?i)bvn|nin`)
 
 // redactBVN: a copy of a body with the value of every field whose name
 // contains "bvn" (bvn, toBvn, ...) replaced, at any depth, and EVERY OTHER BYTE
@@ -295,7 +305,7 @@ func redactBVN(b []byte) []byte {
 	return again
 }
 
-var bvnInText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
+var bvnInText = regexp.MustCompile(`(?i)"([^"\\]*(?:bvn|nin)[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
 
 // clean: no field named for a BVN holds anything but the redaction.
 func clean(v any) bool {

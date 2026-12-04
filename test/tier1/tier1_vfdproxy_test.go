@@ -38,6 +38,7 @@ var (
 	pxOldKey   = []byte("proxy-old-key-for-the-tests-only-9876543210ab")
 	pxToken    = "vfd-token-for-the-proxy-tests-not-a-secret-77aa"
 	pxBVN      = "22212345678"
+	pxNIN      = "70123456789"
 	pxVFDReply = []byte("{\"status\":\"00\",  \"message\":\"Account found\",\"data\":{\"name\":\"ADEBAYO FOLAKE\",\"bvn\":\"" + "22212345678" + "\"}}\n")
 )
 
@@ -177,14 +178,17 @@ func TestVfdProxy05_OnlyTheCooperativesFiveCalls(t *testing.T) {
 	up := newUpstream(t, okVFD)
 	var log bytes.Buffer
 	px := proxyFor(t, up.srv.URL, [][]byte{pxKey}, &log, time.Second)
-	for _, c := range [][2]string{{http.MethodPost, "/client/create"}, {http.MethodPost, "/credit"}, {http.MethodPost, "/transactions"}, {http.MethodGet, "/transfer"}, {http.MethodPost, "/virtualaccount"}} {
+	// Not approved (2026-12-04): the upgrade call, the docs' "tiers" spelling
+	// of the member's call, a corporate sub-account, and the old refusals.
+	for _, c := range [][2]string{{http.MethodPost, "/client/update"}, {http.MethodPost, "/client/tiers/individual"}, {http.MethodPost, "/client/corporate/sub-account"},
+		{http.MethodPost, "/credit"}, {http.MethodPost, "/transactions"}, {http.MethodGet, "/transfer"}, {http.MethodPost, "/virtualaccount"}} {
 		r := pxCall(t, px, c[0], c[1], []byte(`{}`), nil, pxKey, time.Time{})
 		if r.StatusCode != http.StatusForbidden || r.Header.Get(vfdsign.HeaderProxy) != "not_allowed" {
-			t.Fatalf("PASSED — %s %s, signed: %d; want 403 not_allowed (the relay passes five calls and nothing else)", c[0], c[1], r.StatusCode)
+			t.Fatalf("PASSED — %s %s, signed: %d; want 403 not_allowed (the relay passes the approved calls and nothing else)", c[0], c[1], r.StatusCode)
 		}
 	}
 	if up.count() != 0 {
-		t.Fatalf("ASKED — VFD saw %d calls outside the five", up.count())
+		t.Fatalf("ASKED — VFD saw %d calls outside the approved ones", up.count())
 	}
 }
 
@@ -266,5 +270,48 @@ func TestVfdProxy09_EveryAnswerCarriesTheRelaysClock(t *testing.T) {
 		if err != nil || at < time.Now().Unix()-5 {
 			t.Fatalf("NO CLOCK — an answer (%d) carries the relay's time as %q; want it on every answer, so drift is seen before signatures fail", r.StatusCode, r.Header.Get(vfdsign.HeaderProxyTime))
 		}
+	}
+}
+
+// THE ACCOUNT-OPENING CALLS (approved 2026-12-04, exactly these six): each
+// passes, signed, to VFD; and the record never holds a BVN or a NIN, in a
+// body (the company account names a director's BVN AND NIN) or in a query
+// (BVN consent carries the BVN in its URL).
+func TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded(t *testing.T) {
+	up := newUpstream(t, okVFD)
+	var log bytes.Buffer
+	px := proxyFor(t, up.srv.URL, [][]byte{pxKey}, &log, time.Second)
+	corporate := []byte(`{"rcNumber":"RC123456","companyName":"Ifelodun Cooperative","incorporationDate":"05 January 2021","bvn":"` + pxBVN + `","nin":"` + pxNIN + `","businessType":"RC"}`)
+	member := []byte(`{"firstname":"Folake","lastname":"Adebayo","bvn":"` + pxBVN + `","dateOfBirth":"1990-01-31"}`)
+	calls := []struct {
+		method, pathQuery string
+		body              []byte
+	}{
+		{http.MethodPost, "/client/tiers/corporate", corporate},
+		{http.MethodPost, "/client/tier/individual", member},
+		{http.MethodPost, "/client/create?bvn=" + pxBVN + "&dateOfBirth=31-Jan-1990", nil},
+		{http.MethodPost, "/client/individual", []byte(`{"previousAccountNo":"1001234567"}`)},
+		{http.MethodGet, "/bvn-consent?type=02&bvn=" + pxBVN, nil},
+		{http.MethodPost, "/client/release", []byte(`{"accountNo":"1001234567"}`)},
+	}
+	for _, c := range calls {
+		if r := pxCall(t, px, c.method, c.pathQuery, c.body, nil, pxKey, time.Time{}); r.StatusCode != http.StatusAccepted {
+			t.Fatalf("REFUSED — %s %s, signed: %d (%q); want it passed to VFD (approved 2026-12-04)", c.method, c.pathQuery, r.StatusCode, r.Header.Get(vfdsign.HeaderProxy))
+		}
+	}
+	if up.count() != len(calls) {
+		t.Fatalf("NOT ASKED — VFD saw %d of the %d opening calls", up.count(), len(calls))
+	}
+	rec := log.String()
+	if strings.Count(rec, "\n") != len(calls) {
+		t.Fatalf("UNRECORDED — %d lines for %d calls", strings.Count(rec, "\n"), len(calls))
+	}
+	for what, secret := range map[string]string{"a BVN": pxBVN, "a NIN": pxNIN} {
+		if strings.Contains(rec, secret) {
+			t.Fatalf("%s RECORDED — the record holds %s: %s", strings.ToUpper(what[2:]), what, rec)
+		}
+	}
+	if !strings.Contains(rec, `\"rcNumber\":\"RC123456\"`) || !strings.Contains(rec, `\"nin\":\"[redacted]\"`) {
+		t.Fatalf("NOT VERBATIM — the company call's record lost what it may keep, or the NIN is not shown redacted: %s", rec)
 	}
 }

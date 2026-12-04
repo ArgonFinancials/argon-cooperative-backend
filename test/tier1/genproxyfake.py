@@ -64,6 +64,12 @@ BREAKS = [
  ('unmarked_refusal', '''	w.Header().Set(vfdsign.HeaderProxy, outcome)''', '''	if p.brk != "unmarked_refusal" {
 		w.Header().Set(vfdsign.HeaderProxy, outcome)
 	}'''),
+ ('opening_calls_blocked', '''	if !refAllowed[r.Method+" "+path] && p.brk != "any_path" {''',
+  '''	if (!refAllowed[r.Method+" "+path] || p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path]) && p.brk != "any_path" {'''),
+ ('nin_logged', '''	if p.brk == "token_logged" {''', '''	if p.brk == "nin_logged" {
+		e.Request, e.Response = string(refRedactBVNOnly(req)), string(refRedactBVNOnly(resp))
+	}
+	if p.brk == "token_logged" {'''),
  ('rotation_off', '''	for _, k := range p.cfg.Keys {
 		if vfdsign.Verify(''', '''	for i, k := range p.cfg.Keys {
 		if i > 0 && p.brk == "rotation_off" {
@@ -75,6 +81,17 @@ for name, o, n in BREAKS:
     assert body.count(o) == 1, (name, body.count(o), o[:70])
     body = body.replace(o, n)
 
+TAIL = r'''
+// refOpening: the six opening calls, for opening_calls_blocked.
+var refOpening = map[string]bool{"POST /client/tiers/corporate": true, "POST /client/tier/individual": true, "POST /client/create": true,
+	"POST /client/individual": true, "GET /bvn-consent": true, "POST /client/release": true}
+
+// refRedactBVNOnly: the redaction before 2026-12-04, BVN fields only, for nin_logged.
+var refBvnOnlyText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
+
+func refRedactBVNOnly(b []byte) []byte { return refBvnOnlyText.ReplaceAll(b, []byte(`"$1":"[redacted]"`)) }
+'''
+
 hdr = '''//go:build tier1
 
 // THE MUTATION VEHICLE FOR THE VFD RELAY (cmd/vfd-proxy) — test code, NOT the
@@ -84,7 +101,7 @@ hdr = '''//go:build tier1
 //	signature_unchecked     any call passed, signed or not
 //	stale_ok                a call of any age passed
 //	replay_ok               the same signed call passed twice
-//	any_path                any VFD path passed, not only the cooperative's five
+//	any_path                any VFD path passed, not only the cooperative's approved calls
 //	body_rewritten          VFD's answer trimmed on the way back
 //	status_rewritten        VFD's status replaced by 200
 //	retried                 a call VFD did not answer sent again
@@ -94,6 +111,8 @@ hdr = '''//go:build tier1
 //	time_header_missing     the relay's clock not on its answers
 //	unmarked_refusal        the relay's own refusal not marked as the relay's
 //	rotation_off            only the current key accepted, the previous refused mid-rotation
+//	opening_calls_blocked   the six account-opening calls (approved 2026-12-04) refused
+//	nin_logged              the record holds a NIN (only fields named for a BVN redacted)
 package tier1
 
 import (
@@ -117,5 +136,5 @@ import (
 	"github.com/argon/backend/internal/vfdsign"
 )
 '''
-open('test/tier1/proxyfake_test.go', 'w', encoding='utf-8', newline='\n').write(hdr + body)
+open('test/tier1/proxyfake_test.go', 'w', encoding='utf-8', newline='\n').write(hdr + body + TAIL)
 print('ok')
