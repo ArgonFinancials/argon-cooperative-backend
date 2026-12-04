@@ -2792,6 +2792,22 @@ paths:
         '404': { description: "No such member of that society, or not one this staff account may read.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /staff/societies/{societyId}/assignments:
+    get:
+      operationId: listStaffAssignments
+      x-argon-built: true
+      summary: A super admin lists the society's staff assignments, current and ended
+      description: |
+        Current super admins only (2026-12-04): the ids an ending needs. Who is
+        assigned is Argon's own record, not member data, so this read is not
+        recorded in staff_reads. Current first, then ended; newest first.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "The assignments.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAssignmentList' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "not_permitted: staff who are not super admins.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or the caller is not a current staff account.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     post:
       operationId: assignStaff
       x-argon-built: true

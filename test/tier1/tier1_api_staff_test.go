@@ -198,6 +198,53 @@ func TestApiStaff06_AnEndedAssignmentEndsTheReading(t *testing.T) {
 	}
 }
 
+func TestApiStaff08_SuperAdminsListEveryAssignmentWithItsIdNobodyElse(t *testing.T) {
+	w := newStaffAPI(t)
+	ended := w.assigned(t)
+	if r := w.call(t, http.MethodPost, w.sa2, "/staff/assignments/"+ended+"/end",
+		map[string]any{"reason": "no longer needed for this society", "pinProofId": stepUp(t, w.sa2, "staff_unassignment")}); r.status != http.StatusOK {
+		t.Fatalf("FIXTURE — ending the first assignment: %d %s", r.status, r.body)
+	}
+	r := w.assign(t, w.sa1, w.staffer)
+	var cur struct{ AssignmentId string }
+	_ = json.Unmarshal(r.body, &cur)
+	if r.status != http.StatusCreated || cur.AssignmentId == "" {
+		t.Fatalf("FIXTURE — assigning again: %d %s", r.status, r.body)
+	}
+	path := "/staff/societies/" + w.s.id + "/assignments"
+	r = w.call(t, http.MethodGet, w.sa1, path, nil)
+	var l struct {
+		Items []struct {
+			AssignmentId, StaffUserId, StaffName string
+			AssignedAt                           string
+			EndedAt                              *string
+		}
+	}
+	_ = json.Unmarshal(r.body, &l)
+	if r.status != http.StatusOK || len(l.Items) != 2 {
+		t.Fatalf("NOT LISTED — a super admin listing the society's assignments: %d %s; want both, the ended one too", r.status, r.body)
+	}
+	seen := map[string]bool{}
+	for _, x := range l.Items {
+		if x.StaffUserId != w.staffer || x.StaffName == "" || x.AssignedAt == "" {
+			t.Fatalf("INCOMPLETE — an assignment row without its staff member, name or time: %+v", x)
+		}
+		seen[x.AssignmentId] = x.EndedAt != nil
+	}
+	if e, ok := seen[ended]; !ok || !e {
+		t.Fatalf("ENDED MISSING — the ended assignment %s not listed as ended: %s", ended, r.body)
+	}
+	if e, ok := seen[cur.AssignmentId]; !ok || e {
+		t.Fatalf("CURRENT MISSING — the current assignment %s not listed as current: %s", cur.AssignmentId, r.body)
+	}
+	if r := w.call(t, http.MethodGet, w.staffer, path, nil); r.status != http.StatusForbidden || codeOf(r) != "not_permitted" {
+		t.Fatalf("SEEN BY STAFF — staff who are not super admins listing assignments: %d %s; want 403 not_permitted", r.status, r.body)
+	}
+	if r := w.call(t, http.MethodGet, w.officer, path, nil); r.status != http.StatusNotFound {
+		t.Fatalf("SEEN BY AN OFFICER — someone not on staff listing assignments: %d %s; want 404", r.status, r.body)
+	}
+}
+
 func TestApiStaff07_OfficersSeeWhoAndHowMuchNobodyElse(t *testing.T) {
 	w := newStaffAPI(t)
 	w.assigned(t)

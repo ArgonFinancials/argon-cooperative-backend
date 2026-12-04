@@ -13,6 +13,8 @@
 //	end_twice_ok              an ended assignment "ended" again
 //	society_staff_open        the officers' list of staff, to anyone
 //	staff_reads_open          the officers' daily summary, to anyone
+//	assignments_any_staff     the super admins' list of assignments, to any staff
+//	assignments_current_only  that list without the ended assignments
 //
 // The statement and the member page it serves are minimal in shape: what is
 // pinned here is who may read and that every read is recorded (the
@@ -151,6 +153,30 @@ func (f *fakeAPI) fakeAssignment(ctx context.Context, id string) api.StaffAssign
 		x.EndedBy = &u
 	}
 	return x
+}
+
+func (f *fakeAPI) ListStaffAssignments(ctx context.Context, req api.ListStaffAssignmentsRequestObject) (api.ListStaffAssignmentsResponseObject, error) {
+	staff, super := f.staffOf(ctx)
+	if !staff {
+		return api.ListStaffAssignments404JSONResponse{Code: "not_found", Message: "not a current staff account"}, nil
+	}
+	if !super && f.brk != "assignments_any_staff" {
+		return api.ListStaffAssignments403JSONResponse{Code: "not_permitted", Message: "super admins only"}, nil
+	}
+	q := `SELECT assignment_id::text FROM society_staff WHERE society_id = $1 ORDER BY ended_at NULLS FIRST, assigned_at DESC`
+	if f.brk == "assignments_current_only" {
+		q = `SELECT assignment_id::text FROM society_staff WHERE society_id = $1 AND ended_at IS NULL`
+	}
+	rows, err := f.db.Query(ctx, q, req.SocietyId.String())
+	if err != nil {
+		return nil, err
+	}
+	ids, _ := pgx.CollectRows(rows, pgx.RowTo[string])
+	out := api.StaffAssignmentList{Items: []api.StaffAssignment{}}
+	for _, id := range ids {
+		out.Items = append(out.Items, f.fakeAssignment(ctx, id))
+	}
+	return api.ListStaffAssignments200JSONResponse(out), nil
 }
 
 func (f *fakeAPI) AssignStaff(ctx context.Context, req api.AssignStaffRequestObject) (api.AssignStaffResponseObject, error) {

@@ -230,6 +230,34 @@ func (s *server) assignments(ctx context.Context, where string, arg string) ([]S
 	return out, rows.Err()
 }
 
+// ListStaffAssignments: super admins only, so that an assignment can be ended
+// any time, not only straight after it was made (2026-12-04).
+func (s *server) ListStaffAssignments(ctx context.Context, req ListStaffAssignmentsRequestObject) (ListStaffAssignmentsResponseObject, error) {
+	staff, super, err := s.staffOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !staff {
+		return ListStaffAssignments404JSONResponse(notStaff), nil
+	}
+	if !super {
+		return ListStaffAssignments403JSONResponse(Problem{Code: "not_permitted", Message: "super admins only"}), nil
+	}
+	society := req.SocietyId.String()
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM societies WHERE id = $1)`, society).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return ListStaffAssignments404JSONResponse(notFound("society")), nil
+	}
+	items, err := s.assignments(ctx, `society_staff.society_id = $1`, society)
+	if err != nil {
+		return nil, err
+	}
+	return ListStaffAssignments200JSONResponse(StaffAssignmentList{Items: items}), nil
+}
+
 func (s *server) AssignStaff(ctx context.Context, req AssignStaffRequestObject) (AssignStaffResponseObject, error) {
 	staff, _, err := s.staffOf(ctx)
 	if err != nil {
