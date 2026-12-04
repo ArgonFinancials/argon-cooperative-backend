@@ -39,7 +39,8 @@ type onboardingOut struct {
 }
 
 // settled: the onboarding read back once every send has an answer and the
-// officers have been told (the server sends after it answers).
+// chairman and secretary have both been told (the server sends after it
+// answers). Every caller's society has both.
 func (w *sapi) settled(t *testing.T, society, id string) onboardingOut {
 	t.Helper()
 	var o onboardingOut
@@ -47,7 +48,9 @@ func (w *sapi) settled(t *testing.T, society, id string) onboardingOut {
 		r := w.call(t, http.MethodGet, w.sa1, "/staff/societies/"+society+"/onboardings/"+id, nil)
 		o = onboardingOut{}
 		fixture(t, jsonInto(r, &o), "the onboarding read back")
-		busy := len(o.OfficersTold) == 0
+		// Both officers: the server records each notice as it sends it, so a
+		// read between the two saw one (CI, 98b23ec: "1 officers told").
+		busy := len(o.OfficersTold) < 2
 		for _, p := range o.People {
 			busy = busy || p.Status == "sending"
 		}
