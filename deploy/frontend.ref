@@ -39,4 +39,8 @@
 # SMS, never a slip (no slip shown; delivery email or sms; sentTo masked; the
 # history's smsDelivery). Vendored spec identical to 099b232's (read
 # 2026-12-04). Its session's gate 30/30.
-9f883d665efd441b0540880593435810435d1348
+# f42e609: on 9f883d6, an old slip half (before 0054) waiting for its second
+# is shown as set aside: the officer is told it is voided and sends a fresh
+# first half (backend 64a5057). LiveEnrolment and verify-enrolment only;
+# spec unchanged (read 2026-12-04). Its session's gate 30/30.
+f42e609c1efbd181f874e1f5cfa9e3486064fc60
