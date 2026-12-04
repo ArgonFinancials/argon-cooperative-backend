@@ -31,7 +31,7 @@ func (s *server) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 		c := s.csrfFor(tok)
 		m.CsrfToken = &c
 	}
-	rows, err := s.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, m.id::text, m.member_number, m.status::text
+	rows, err := s.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, m.id::text, m.member_number, m.argon_id, m.status::text
 		FROM members m JOIN societies s ON s.id = m.society_id WHERE m.user_id = $1 ORDER BY s.code, m.id`, caller)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func (s *server) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 	for rows.Next() {
 		var ms Membership
 		var soc, member string
-		if err := rows.Scan(&soc, &ms.SocietyCode, &ms.SocietyName, &member, &ms.MemberNumber, &ms.MemberStatus); err != nil {
+		if err := rows.Scan(&soc, &ms.SocietyCode, &ms.SocietyName, &member, &ms.MemberNumber, &ms.ArgonId, &ms.MemberStatus); err != nil {
 			rows.Close()
 			return nil, err
 		}

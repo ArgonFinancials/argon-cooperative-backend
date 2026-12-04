@@ -83,7 +83,7 @@ func (s *server) ListStaffSocieties(ctx context.Context, _ ListStaffSocietiesReq
 	if !staff {
 		return ListStaffSocieties404JSONResponse(notStaff), nil
 	}
-	rows, err := s.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name,
+	rows, err := s.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name, so.id_prefix,
 			(SELECT a.assigned_at FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)
 		  FROM societies so
 		 WHERE $2 OR EXISTS (SELECT 1 FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)
@@ -96,7 +96,7 @@ func (s *server) ListStaffSocieties(ctx context.Context, _ ListStaffSocietiesReq
 	for rows.Next() {
 		var x StaffSociety
 		var id string
-		if err := rows.Scan(&id, &x.Code, &x.RegisteredName, &x.AssignedAt); err != nil {
+		if err := rows.Scan(&id, &x.Code, &x.RegisteredName, &x.IdPrefix, &x.AssignedAt); err != nil {
 			return nil, err
 		}
 		x.SocietyId = uuidOf(id)

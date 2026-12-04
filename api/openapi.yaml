@@ -129,7 +129,7 @@ components:
       type: object
       required: [credential, pin]
       properties:
-        credential: { type: string, description: A member number or a phone number. }
+        credential: { type: string, description: "An Argon ID (e.g. AGTAF-0001, any case), a member number or a phone number; a staff account's email." }
         pin: { type: string }
         deviceToken:
           type: string
@@ -806,6 +806,7 @@ components:
       properties:
         memberId: { type: string, format: uuid }
         memberNumber: { type: string }
+        argonId: { type: string, description: "Their Argon ID (0052): the society's prefix and their number, e.g. AGTAF-0001. Signs them in, with their PIN." }
         fullName: { type: string }
         phone: { type: string }
         branchCode: { type: string }
@@ -2313,6 +2314,7 @@ components:
         societyName: { type: string }
         memberId: { type: string, format: uuid }
         memberNumber: { type: string }
+        argonId: { type: string, description: "Their Argon ID in this society (0052), e.g. AGTAF-0001." }
         memberStatus: { type: string, description: "The member record's status, as the society holds it." }
         posts:
           type: array
@@ -2392,6 +2394,7 @@ components:
         societyId: { type: string, format: uuid }
         code: { type: string }
         registeredName: { type: string }
+        idPrefix: { type: string, description: "The society's Argon ID prefix (0052), e.g. AGTAF." }
         assignedAt: { type: string, format: date-time, description: "When this staff member was assigned it; absent for a super admin's society they read without an assignment." }
     StaffSocietyList:
       type: object
@@ -2499,6 +2502,7 @@ components:
       properties:
         societyId: { type: string, format: uuid }
         code: { type: string }
+        idPrefix: { type: string, description: "Its Argon ID prefix (0052), from its name: AG and its first three letters, or the next free number after that when taken (AGTAF2)." }
     AppointFoundingOfficer:
       type: object
       additionalProperties: false
@@ -2520,6 +2524,7 @@ components:
       required: [memberId]
       properties:
         memberId: { type: string, format: uuid }
+        argonId: { type: string, description: "Their Argon ID (0052): add the chairman first, and the chairman is 0001." }
     IssueFoundingCode:
       type: object
       additionalProperties: false
@@ -3134,7 +3139,8 @@ paths:
       x-argon-built: true
       summary: Sign in with the one credential box and a PIN (public)
       description: |
-        The credential is a member number or a phone number. ONE answer for an
+        The credential is an Argon ID (0052, any case), a member number or a
+        phone number. ONE answer for an
         unregistered credential and a wrong PIN: the same status, the same
         body, the same time. A credential matching more than one PERSON (a
         shared family phone) signs in nobody: the right PIN routes to an

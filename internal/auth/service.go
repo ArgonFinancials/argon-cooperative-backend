@@ -108,13 +108,14 @@ func (s *service) codeDigest(code string) string {
 
 type candidate struct{ user, pinHash string }
 
-// candidates: every PERSON a credential (a member number or a phone) names,
+// candidates: every PERSON a credential (an Argon ID, a member number or a
+// phone) names,
 // with their PIN hash, "" when they have never had one. D-21: exactly one, or
 // nobody is signed in. Shared by SignIn and Enrol.
 func (s *service) candidates(ctx context.Context, cred string) ([]candidate, error) {
 	q := `SELECT DISTINCT m.user_id::text, coalesce(c.pin_hash, '')
 		FROM members m LEFT JOIN auth_credentials c ON c.user_id = m.user_id
-		WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1)`
+		WHERE m.user_id IS NOT NULL AND (m.member_number = $1 OR m.phone = $1 OR m.argon_id = upper($1))`
 	// A STAFF account signs in by its own email (0050), while it is current.
 	// No member number or phone holds an @, so the two never name each other.
 	if strings.Contains(cred, "@") {

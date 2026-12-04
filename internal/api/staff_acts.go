@@ -96,7 +96,13 @@ func (s *server) FoundSociety(ctx context.Context, req FoundSocietyRequestObject
 		}
 		return nil, err
 	}
-	return FoundSociety201JSONResponse{SocietyId: uuidOf(id), Code: b.Code}, nil
+	out := FoundSociety201JSONResponse{SocietyId: uuidOf(id), Code: b.Code}
+	var prefix string
+	if err := s.db.QueryRow(ctx, `SELECT id_prefix FROM societies WHERE id = $1`, id).Scan(&prefix); err != nil {
+		return nil, err
+	}
+	out.IdPrefix = &prefix
+	return out, nil
 }
 
 // ---- the founding officers -----------------------------------------------------------
@@ -138,7 +144,13 @@ func (s *server) AppointFoundingOfficer(ctx context.Context, req AppointFounding
 		}
 		return nil, err
 	}
-	return AppointFoundingOfficer201JSONResponse{MemberId: uuidOf(m)}, nil
+	out := AppointFoundingOfficer201JSONResponse{MemberId: uuidOf(m)}
+	var argonID string
+	if err := s.db.QueryRow(ctx, `SELECT argon_id FROM members WHERE id = $1`, m).Scan(&argonID); err != nil {
+		return nil, err
+	}
+	out.ArgonId = &argonID
+	return out, nil
 }
 
 // foundingCodeText: the SMS. The code, what it is for, and that nobody asks for it.

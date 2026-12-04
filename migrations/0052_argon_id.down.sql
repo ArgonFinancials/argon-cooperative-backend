@@ -1,0 +1,12 @@
+BEGIN;
+DROP TRIGGER IF EXISTS members_argon_id_admissible ON members;
+DROP TRIGGER IF EXISTS society_id_prefix_admissible ON societies;
+DROP FUNCTION IF EXISTS member_argon_id_admissible();
+DROP FUNCTION IF EXISTS society_id_prefix_admissible();
+ALTER TABLE members DROP COLUMN IF EXISTS argon_id;
+ALTER TABLE members DROP COLUMN IF EXISTS argon_no;
+ALTER TABLE societies DROP COLUMN IF EXISTS id_prefix;
+DROP FUNCTION IF EXISTS argon_id_of(TEXT, INT);
+DROP FUNCTION IF EXISTS argon_prefix_next(TEXT);
+DROP FUNCTION IF EXISTS argon_prefix_base(TEXT);
+COMMIT;

@@ -61,7 +61,7 @@ func memberSummary(ctx context.Context, q querier, member string) (MemberSummary
 	var id, status, enrol string
 	var joined time.Time
 	var setByID, setByName *string
-	err := q.QueryRow(ctx, `SELECT m.id::text, m.member_number, m.full_name, m.phone, b.code, m.status::text, m.joined_on,
+	err := q.QueryRow(ctx, `SELECT m.id::text, m.member_number, m.argon_id, m.full_name, m.phone, b.code, m.status::text, m.joined_on,
 		  EXISTS (SELECT 1 FROM auth_credentials c WHERE c.user_id = m.user_id),
 		  EXISTS (SELECT 1 FROM auth_devices d WHERE d.user_id = m.user_id AND d.revoked_at IS NULL),
 		  CASE WHEN EXISTS (SELECT 1 FROM auth_devices d WHERE d.user_id = m.user_id AND d.revoked_at IS NULL) THEN 'enrolled'
@@ -77,7 +77,7 @@ func memberSummary(ctx context.Context, q querier, member string) (MemberSummary
 		FROM members m JOIN branches b ON b.id = m.branch_id
 		LEFT JOIN credential_acts ea ON ea.id = m.email_set_by_act LEFT JOIN users eu ON eu.id = ea.actor_user_id
 		WHERE m.id = $1`, member).
-		Scan(&id, &m.MemberNumber, &m.FullName, &m.Phone, &m.BranchCode, &status, &joined, &m.HasPin, &m.HasTrustedDevice, &enrol, &m.OpeningBalancePosted,
+		Scan(&id, &m.MemberNumber, &m.ArgonId, &m.FullName, &m.Phone, &m.BranchCode, &status, &joined, &m.HasPin, &m.HasTrustedDevice, &enrol, &m.OpeningBalancePosted,
 			&m.Email, &setByID, &setByName, &m.EmailSetAt)
 	if err != nil {
 		return m, err
