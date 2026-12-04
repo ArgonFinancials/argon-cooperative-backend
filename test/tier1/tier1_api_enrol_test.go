@@ -23,9 +23,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type enrolAPI struct {
@@ -377,5 +380,39 @@ func TestApiEnrol11_ABrowserEnrolsIntoCookies(t *testing.T) {
 	}
 	if csrf, _ := a.field(t, "csrfToken"); csrf == "" {
 		t.Fatalf("NO CSRF TOKEN — %s", a.body)
+	}
+}
+
+// 0054: a signatory's first half handed over on a slip before slips ended is
+// never left waiting for a slip: the next signatory's issue starts over, by
+// SMS, and the slip half is voided.
+func TestApiEnrol12_AHalfOnASlipFromBeforeSlipsEndedStartsOver(t *testing.T) {
+	w := newEnrolAPI(t)
+	slipOf(t, w.issue(t, w.chair, w.s, w.branch.member), "the chairman's half")
+	// As it was before 0054: the waiting half on a slip (written as the
+	// rules then had it; this schema's triggers would send it by SMS).
+	u, err := url.Parse(adminURL)
+	fixture(t, err, "the admin route")
+	u.Path = "/" + dbName
+	ac, err := pgx.Connect(bg(), u.String())
+	fixture(t, err, "admin connect to the scratch database")
+	defer ac.Close(bg())
+	fixture(t, pgx.BeginFunc(bg(), ac, func(x pgx.Tx) error {
+		if _, err := x.Exec(bg(), `SET LOCAL session_replication_role = replica`); err != nil {
+			return err
+		}
+		_, err := x.Exec(bg(), `UPDATE enrolment_codes SET delivery = 'slip', sent_to = NULL WHERE member_id = $1 AND pending`, w.branch.member)
+		return err
+	}), "a waiting half from before 0054, on a slip")
+	r := w.issue(t, w.treas, w.s, w.branch.member)
+	b := slipOf(t, r, "the treasurer's issue, after a slip half")
+	if b.Kind != "first_half" || b.Complete {
+		t.Fatalf("STUCK — after a slip half, the next signatory's issue answered %s; want a fresh first half", r.body)
+	}
+	var voided, live int
+	fixture(t, db.QueryRow(bg(), `SELECT count(*) FILTER (WHERE delivery = 'slip' AND voided_at IS NOT NULL), count(*) FILTER (WHERE delivery = 'sms' AND voided_at IS NULL AND pending)
+		FROM enrolment_codes WHERE member_id = $1`, w.branch.member).Scan(&voided, &live), "the codes")
+	if voided != 1 || live != 1 {
+		t.Fatalf("NOT STARTED OVER — %d slip halves voided, %d live SMS halves; want 1 and 1", voided, live)
 	}
 }

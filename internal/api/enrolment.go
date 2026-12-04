@@ -127,6 +127,12 @@ func (s *server) IssueEnrolmentCode(ctx context.Context, req IssueEnrolmentCodeR
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
+		// 0054: a first half handed over on a slip, before slips ended, is
+		// never completed by a slip: this signatory starts over, and the new
+		// first half (by email or SMS) voids it, as any new code does.
+		if pendingDelivery == "slip" {
+			pending, firstBy = "", ""
+		}
 		if pending != "" && firstBy == caller {
 			return secondSignatoryNeeded(), nil
 		}

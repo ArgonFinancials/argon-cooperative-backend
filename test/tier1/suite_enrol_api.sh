@@ -31,4 +31,5 @@ declare -gA SVC_TARGET_OF=(
   [history_issuer_unnamed]='TestApiEnrol07_TheHistoryNamesIssuerTimeAndDevice'
   [history_no_device]='TestApiEnrol07_TheHistoryNamesIssuerTimeAndDevice'
   [history_oldest_first]='TestApiEnrol07_TheHistoryNamesIssuerTimeAndDevice'
+  [old_slip_half_stuck]='TestApiEnrol12_AHalfOnASlipFromBeforeSlipsEndedStartsOver'
 )

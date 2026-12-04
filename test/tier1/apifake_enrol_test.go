@@ -143,6 +143,11 @@ func (f *fakeAPI) IssueEnrolmentCode(ctx context.Context, req api.IssueEnrolment
 	if signs {
 		f.db.QueryRow(ctx, `SELECT c.id::text, a.actor_user_id::text FROM enrolment_codes c JOIN credential_acts a ON a.id = c.issued_by_act
 			WHERE c.user_id = $1 AND c.used_at IS NULL AND c.voided_at IS NULL AND c.pending`, target).Scan(&pending, &firstBy)
+		var pd0 string
+		f.db.QueryRow(ctx, `SELECT coalesce((SELECT delivery FROM enrolment_codes WHERE id = nullif($1, '')::uuid), '')`, pending).Scan(&pd0)
+		if pd0 == "slip" && f.brk != "old_slip_half_stuck" {
+			pending, firstBy = "", ""
+		}
 		if pending != "" && firstBy == caller && f.brk != "issue_same_signatory_db" {
 			return api.IssueEnrolmentCode409JSONResponse{Code: "second_signatory_needed", Message: "you issued the first half; a different current signatory issues the other"}, nil
 		}

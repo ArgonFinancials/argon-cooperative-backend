@@ -35,4 +35,8 @@
 # onboarding 33/33 against dev on be41c1c (202, poll and resend against
 # stand-ins: dev has no senders), unit tests 375/375; gate 26/30 under low
 # memory, the four each passing alone.
-785950432f1fe8c32b7ae4f4d3b299c5f4c48711
+# 9f883d6: on 7859504, the 0054 screens: an officer's code goes by email or
+# SMS, never a slip (no slip shown; delivery email or sms; sentTo masked; the
+# history's smsDelivery). Vendored spec identical to 099b232's (read
+# 2026-12-04). Its session's gate 30/30.
+9f883d665efd441b0540880593435810435d1348
