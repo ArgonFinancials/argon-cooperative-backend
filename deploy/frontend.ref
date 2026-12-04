@@ -25,4 +25,8 @@
 # bundles (patches/next@15.5.26.patch, in the lockfile, applied by
 # --frozen-lockfile). Vendored spec identical to this repo's (read 2026-12-04).
 # Its session's gate 30/30.
-ebba3fba24b1fe6e49a5ec8fd7313b4d35af9941
+# 05af7aa: on ebba3fb, the super admins' card of a society's staff, each
+# assignment ended on a PIN (GET /staff/societies/{id}/assignments, 04ee0a3).
+# Vendored spec identical to this repo's (read 2026-12-04). Its session:
+# 47/47 against the real endpoint on dev, gate 30/30.
+05af7aa4f24dfe24cab6ed6490a31a141358b7f2
