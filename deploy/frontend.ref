@@ -29,4 +29,10 @@
 # assignment ended on a PIN (GET /staff/societies/{id}/assignments, 04ee0a3).
 # Vendored spec identical to this repo's (read 2026-12-04). Its session:
 # 47/47 against the real endpoint on dev, gate 30/30.
-05af7aa4f24dfe24cab6ed6490a31a141358b7f2
+# 7859504: on 05af7aa, the Argon ID on screen (0052) and staff onboarding a
+# society from its sheet (0053: upload, status poll, resend). Vendored spec
+# identical to be41c1c's (read 2026-12-04). Its session: staff 53/53 and
+# onboarding 33/33 against dev on be41c1c (202, poll and resend against
+# stand-ins: dev has no senders), unit tests 375/375; gate 26/30 under low
+# memory, the four each passing alone.
+785950432f1fe8c32b7ae4f4d3b299c5f4c48711
