@@ -20,4 +20,9 @@
 # 390 and 1280, signed out, member and officer, 68 shots, 0 page errors,
 # 0 overflow; motion-check 6/6 against dev; the full gate on this tree 30/30
 # (the parked React #418 did not occur this run; nothing changed for it).
-4c453690a152670d1cb050b4838987f4f820fa89
+# ebba3fb: the Stage 5 staff screens (0049-0051) and the officers'
+# /approver/staff page; React #418 fixed by a pnpm patch to the React Next
+# bundles (patches/next@15.5.26.patch, in the lockfile, applied by
+# --frozen-lockfile). Vendored spec identical to this repo's (read 2026-12-04).
+# Its session's gate 30/30.
+ebba3fba24b1fe6e49a5ec8fd7313b4d35af9941
