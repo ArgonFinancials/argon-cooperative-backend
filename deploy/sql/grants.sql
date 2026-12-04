@@ -490,5 +490,21 @@ BEGIN
   END IF;
 END $$;
 
+-- 0053: STAFF ONBOARD A SOCIETY FROM ITS SHEET. The app writes the onboarding
+-- (its trigger checks the staff member and spends their proof), adds each
+-- person through the checked function, issues their login code through the
+-- checked function (the database writes where it goes), and records what came
+-- of sending it and of telling the officers.
+DO $$
+BEGIN
+  IF to_regclass('public.staff_onboardings') IS NOT NULL THEN
+    GRANT SELECT ON staff_onboardings, onboarding_notices TO argon_app;
+    GRANT INSERT (id, society_id, staff_user, proof_id, reason, resolution_ref, resolution_date) ON staff_onboardings TO argon_app;
+    GRANT EXECUTE ON FUNCTION staff_onboard_person(UUID, INT, TEXT, TEXT, TEXT, TEXT, DATE, officer_post, BOOLEAN),
+      staff_issue_login(UUID, UUID, TEXT, TEXT) TO argon_app;
+    GRANT INSERT (onboarding_id, member_id, sent_to, outcome, provider_id, detail) ON onboarding_notices TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

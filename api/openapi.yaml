@@ -2503,6 +2503,83 @@ components:
         societyId: { type: string, format: uuid }
         code: { type: string }
         idPrefix: { type: string, description: "Its Argon ID prefix (0052), from its name: AG and its first three letters, or the next free number after that when taken (AGTAF2)." }
+    OnboardSociety:
+      type: object
+      additionalProperties: false
+      required: [people, reason, pinProofId]
+      properties:
+        people:
+          type: array
+          minItems: 1
+          maxItems: 2000
+          description: "The society's sheet, in its order: the chairman first (the chairman gets Argon number 0001 in a new society)."
+          items: { $ref: '#/components/schemas/OnboardPerson' }
+        resolutionRef: { type: string, maxLength: 200, description: "The founding meeting's minutes reference, for executives' posts." }
+        resolutionDate: { type: string, format: date }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for founding_officer: one for the whole sheet." }
+    OnboardPerson:
+      type: object
+      additionalProperties: false
+      required: [fullName, phone]
+      properties:
+        fullName: { type: string, minLength: 1, maxLength: 200 }
+        phone: { type: string, maxLength: 20, description: "Nigerian: +2348031234567, 2348031234567 or 08031234567. Their code goes to it by SMS when no email is given." }
+        email: { type: string, maxLength: 254, description: "Their login details go here when given; otherwise by SMS." }
+        memberNumber: { type: string, maxLength: 50, description: "The society's own number for them; their Argon number (0001) when absent." }
+        post: { $ref: '#/components/schemas/OfficerPost' }
+        signatory: { type: boolean }
+        joinedOn: { type: string, format: date, description: "Today when absent." }
+    Onboarding:
+      type: object
+      additionalProperties: false
+      required: [onboardingId, societyId, at, people, officersTold]
+      properties:
+        onboardingId: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+        people: { type: array, items: { $ref: '#/components/schemas/OnboardedPerson' } }
+        officersTold:
+          type: array
+          description: "The chairman and secretary, told who was sent details and where (masked). Empty until told."
+          items: { $ref: '#/components/schemas/OnboardingNotice' }
+    OnboardedPerson:
+      type: object
+      additionalProperties: false
+      required: [line, memberId, argonId, fullName, delivery, sentTo, status]
+      properties:
+        line: { type: integer }
+        memberId: { type: string, format: uuid }
+        argonId: { type: string }
+        fullName: { type: string }
+        post: { type: string }
+        delivery: { type: string, enum: [email, sms] }
+        sentTo: { type: string, description: "Masked: t•••@gmail.com, or •••• 4567." }
+        status: { type: string, enum: [sending, sent, failed], description: "sending until the provider answers; failed: resend (resendLoginDetails), or the secretary corrects the address." }
+    OnboardingNotice:
+      type: object
+      additionalProperties: false
+      required: [name, sentTo, status]
+      properties:
+        name: { type: string }
+        sentTo: { type: string }
+        status: { type: string, enum: [sent, failed] }
+    LoginDetailsSent:
+      type: object
+      additionalProperties: false
+      required: [memberId, argonId, delivery, sentTo, status]
+      properties:
+        memberId: { type: string, format: uuid }
+        argonId: { type: string }
+        delivery: { type: string, enum: [email, sms] }
+        sentTo: { type: string }
+        status: { type: string, enum: [sent, failed] }
+    ResendLoginDetails:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 11, maxLength: 500 }
     AppointFoundingOfficer:
       type: object
       additionalProperties: false
@@ -2712,6 +2789,78 @@ paths:
         '422': { description: "The database's refusal, its code and its words (enrolment_operator_for_officers: not a founding officer...).", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '502': { description: "code_not_sent: the provider did not accept it; recorded.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
         '503': { description: "sms_unavailable: no SMS provider on this server; nothing issued.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/onboardings:
+    post:
+      operationId: onboardSociety
+      x-argon-built: true
+      summary: Staff load a society's sheet; each person is sent their login details
+      description: |
+        Staff who may act on the society (assigned, or a super admin), on their
+        own PIN proof (act founding_officer, one for the sheet) and a reason
+        (0053, the user, 2026-12-04). Every row or none: a refused row refuses
+        the sheet (422, its line in the message). Each person gets their Argon
+        ID in the sheet's order. Executives' posts only while the society is
+        being founded. Then each is sent their Argon ID and a one-time code
+        (72 hours, once) by email when the sheet gave one, else by SMS; staff
+        never see a code. The chairman and secretary are then told who was
+        sent details and where (masked). Sending runs after the answer (202):
+        read it back with getOnboarding.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OnboardSociety' }
+      responses:
+        '202': { description: "Added; sending.", content: { application/json: { schema: { $ref: '#/components/schemas/Onboarding' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "A row refused: the database's code and words, naming the line. Nothing was added.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '503': { description: "email_unavailable or sms_unavailable: the sheet needs a sender this server lacks. Nothing was added.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/onboardings/{onboardingId}:
+    get:
+      operationId: getOnboarding
+      x-argon-built: true
+      summary: What came of an onboarding's sends
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: onboardingId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "The people and what came of each send.", content: { application/json: { schema: { $ref: '#/components/schemas/Onboarding' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such onboarding of that society, or not one this staff account may read.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/members/{memberId}/login-details:
+    post:
+      operationId: resendLoginDetails
+      x-argon-built: true
+      summary: Staff send an onboarded person a new code, to the address on record
+      description: |
+        A new one-time code voids the last. To the email recorded, else by SMS
+        to the phone: never an address this request names (only the society's
+        secretary changes those). Only for people staff onboarded.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResendLoginDetails' }
+      responses:
+        '201': { description: "Sent, or not: status says.", content: { application/json: { schema: { $ref: '#/components/schemas/LoginDetailsSent' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such person, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "enrolment_operator_for_officers: not someone staff onboarded.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '503': { description: "email_unavailable or sms_unavailable.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /staff/societies/{societyId}/settings:
     post:
