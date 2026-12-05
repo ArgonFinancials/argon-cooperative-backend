@@ -32,6 +32,7 @@ package tier1
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -67,8 +68,54 @@ func recordSocietyAccount(society, number, operator, login, reason string) (stri
 }
 
 func memberAccount(society, member, number, client string) error {
-	return one(`INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, vfd_account_id, account_name, how)
-		VALUES ($1, $2, $3, $4, 'A-'||$3, 'A MEMBER', 'opened_here')`, society, member, number, nz(client))
+	const ins = `INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, vfd_account_id, account_name, how)
+		VALUES ($1, $2, $3, $4, 'A-'||$3, 'A MEMBER', 'opened_here')`
+	if !openingEra() {
+		return one(ins, society, member, number, nz(client))
+	}
+	// From 0055 an account opened here rests on the member's own waiting
+	// request (suite 0055 tests how one is made). These fixtures predate it:
+	// the request is written as a fixture, its triggers off (nothing sealed,
+	// so no worker takes it); the account is then recorded with every rule on.
+	if err := asReplica(func(x pgx.Tx) error {
+		_, err := x.Exec(bg(), `INSERT INTO account_openings (member_id, society_id, requested_by_act, bvn_last4, requested_at)
+			SELECT $1, $2, gen_random_uuid(), '0000', now()
+			 WHERE NOT EXISTS (SELECT 1 FROM account_openings o WHERE o.member_id = $1
+			                    AND NOT EXISTS (SELECT 1 FROM account_opening_outcomes x WHERE x.opening_id = o.id))`, member, society)
+		return err
+	}); err != nil {
+		return err
+	}
+	return one(ins, society, member, number, nz(client))
+}
+
+// openingEra: 0055 is applied (a member's own account rests on their request).
+func openingEra() bool {
+	var yes bool
+	db.QueryRow(bg(), `SELECT to_regclass('public.account_openings') IS NOT NULL`).Scan(&yes)
+	return yes
+}
+
+// asReplica: fn in a transaction on the admin connection with triggers off
+// (session_replication_role = replica): a fixture written as an earlier
+// schema would have it. Only the admin may set it.
+func asReplica(fn func(pgx.Tx) error) error {
+	u, err := url.Parse(adminURL)
+	if err != nil {
+		return err
+	}
+	u.Path = "/" + dbName
+	ac, err := pgx.Connect(bg(), u.String())
+	if err != nil {
+		return err
+	}
+	defer ac.Close(bg())
+	return pgx.BeginFunc(bg(), ac, func(x pgx.Tx) error {
+		if _, err := x.Exec(bg(), `SET LOCAL session_replication_role = replica`); err != nil {
+			return err
+		}
+		return fn(x)
+	})
 }
 
 func newWalletWorld(t *testing.T) *vworld {

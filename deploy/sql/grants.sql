@@ -515,5 +515,24 @@ BEGIN
   END IF;
 END $$;
 
+-- 0055: A MEMBER OPENS THEIR OWN VFD ACCOUNT. The app records the member's
+-- request, the BVN sealed for the wallet; it never reads the sealed copy back,
+-- and never writes an outcome. The wallet reads the sealed copy, opens the
+-- account at VFD, and records the account with its outcome (the outcome's own
+-- trigger empties the sealed copy).
+DO $$
+BEGIN
+  IF to_regclass('public.account_openings') IS NOT NULL THEN
+    GRANT SELECT (id, member_id, society_id, requested_by_act, bvn_last4, requested_at) ON account_openings TO argon_app;
+    GRANT INSERT (id, member_id, requested_by_act, bvn_last4, sealed) ON account_openings TO argon_app;
+    GRANT SELECT ON member_account_openings TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT SELECT ON account_openings, account_opening_outcomes, member_account_openings TO argon_wallet;
+      GRANT SELECT (id, society_id, full_name, phone, status) ON members TO argon_wallet;
+      GRANT INSERT (opening_id, result, vfd_code, detail, vfd_account_id, bvn_hash) ON account_opening_outcomes TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

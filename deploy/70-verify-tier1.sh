@@ -645,7 +645,13 @@ probe req P62 argon_app '42501.*permission denied for table vfd_accounts' "app r
 probe req P63 argon_app '42501.*permission denied for table withdrawal_hold_releases' "app releases a hold as the system"   "INSERT INTO withdrawal_hold_releases (hold_id, reason, vfd_outcome_id) VALUES ($U1, 'x', $U1);"
 probe req P64 argon_wallet '42501.*permission denied for table ledger_entries' "the wallet posts an entry itself"   "INSERT INTO ledger_entries (society_id, kind, value_date, actor_post_label) VALUES ($S, 'withdrawal_out', $TODAY, 'x');"
 probe req P65 argon_wallet '42501.*permission denied for table vfd_transfer_events' "the wallet backdates VFD's answer"   "INSERT INTO vfd_transfer_events (transfer_id, kind, result, at) VALUES ($U1, 'sent', 'refused', $TODAY - 1);"
+if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.account_openings') IS NOT NULL)::int" </dev/null) == 1 ]]; then
+# 0055: an account opened here rests on the member's own request (P118); the
+# control records one the operator saw opened, as the wallet may.
+probe ctl K60 argon_wallet '' "control: the wallet records a member's VFD account (rolled back)"   "BEGIN; INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, how) VALUES ($S, $M1, '1000000001', 'C-1', 'recorded_by_operator'); ROLLBACK;"
+else
 probe ctl K60 argon_wallet '' "control: the wallet records a member's VFD account (rolled back)"   "BEGIN; INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, how) VALUES ($S, $M1, '1000000001', 'C-1', 'opened_here'); ROLLBACK;"
+fi
 probe ctl K61 argon_app '' "control: the app reads the wallet (a request's payment)"   "SELECT count(*) FROM vfd_transfers; SELECT count(*) FROM vfd_transfer_outcomes;"
 else
   info "schema before 0028: no wallet to probe (P60–P65 not run)"
@@ -764,6 +770,15 @@ probe req P115 argon_app '42501.*permission denied for table staff_acts' "app re
 probe req P116 argon_app '42501.*permission denied for table enrolment_sms_sends' "app rewrites what came of sending a code"   "UPDATE enrolment_sms_sends SET outcome = 'accepted' WHERE false;"
 probe req P117 argon_app '42501.*permission denied for function operator_create_society' "app founds a society past the staff checks"   "SELECT operator_create_society('X', 'X', 'X', 'X', 2, 3, 2, 7, 1, 'a', 'b', 'c', current_date, 'past the staff checks');"
 probe ctl K78 argon_app '' "control: the app reads what staff did and what came of a code's sending"   "SELECT count(*) FROM society_staff_acts; SELECT count(*) FROM enrolment_sms_sends;"
+fi
+# 0055: a member opens their own VFD account. The app never reads the BVN's
+# sealed copy back and never writes an outcome; the wallet records a member's
+# account opened here only on their waiting request.
+if [[ $(pg_as argon_app "$db" -At -c "SELECT (to_regclass('public.account_openings') IS NOT NULL)::int" </dev/null) == 1 ]]; then
+probe req P118 argon_wallet 'vfd_account_on_request' "the wallet records a member's account opened with no request of theirs"   "INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, how) VALUES ($S, $M1, '1000000002', 'C-2', 'opened_here');"
+probe req P119 argon_app '42501.*permission denied for table account_openings' "app reads a BVN's sealed copy back"   "SELECT sealed FROM account_openings LIMIT 1;"
+probe req P120 argon_app '42501.*permission denied for table account_opening_outcomes' "app records an account opening's outcome"   "INSERT INTO account_opening_outcomes (opening_id, result) VALUES ($U1, 'failed');"
+probe ctl K79 argon_wallet '' "control: the wallet reads the sealed copy and the requests it opens"   "SELECT sealed FROM account_openings LIMIT 1; SELECT count(*) FROM member_account_openings;"
 fi
 probe ctl K15 argon_app '' "control: app checks a session and reads an act's id (what its handlers need)" \
   "SELECT session_valid(repeat('a', 64)); SELECT id, kind, actor_user_id, at FROM credential_acts LIMIT 1;"
