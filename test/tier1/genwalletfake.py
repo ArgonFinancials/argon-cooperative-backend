@@ -23,7 +23,11 @@ w = cut(w, 'type Config struct {', '\n}\n')
 w = cut(w, 'type worker struct {', '\n}\n')
 w = cut(w, '// New returns the worker', '\n}\n')
 
-src = w + '\n' + f
+o_open = body('internal/wallet/open.go')
+for old, new in [('openingRow', 'refOpeningRow'), ('splitName(', 'refSplitName('), ('localPhone(', 'refLocalPhone('),
+                 ('last4(', 'refLast4('), ('nzs(', 'refNzs('), ('refusalWords(', 'refRefusalWords(')]:
+    o_open = o_open.replace(old, new)
+src = w + '\n' + f + '\n' + o_open
 src = src.replace('(w *worker)', '(w *refWallet)')
 src = re.sub(r'\bRound\b', 'wallet.Round', src)
 src = re.sub(r'\binflowNote\b', 'refInflowNote', src)
@@ -159,6 +163,24 @@ BREAKS = [
   """SELECT EXISTS (SELECT 1 FROM vfd_bank_lists WHERE taken_at > now() - make_interval(secs => $1)) AND NOT $2`, w.cfg.BanksEvery.Seconds(), w.brk == "banks_taken_every_time").Scan(&fresh)"""),
  ('pays_unopened_society', '''		   AND EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL)\n''',
   '''		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))\n'''),
+ ('accounts_never_opened',
+  '\tif w.cfg.Opener == nil {',
+  '\tif w.cfg.Opener == nil || w.brk == "accounts_never_opened" {'),
+ ('opens_used_bvn',
+  '\tif used {',
+  '\tif used && w.brk != "opens_used_bvn" {'),
+ ('names_swapped_here',
+  '\tsurname, others := refSplitName(o.name)',
+  '\tsurname, others := refSplitName(o.name)\n\tif w.brk == "names_swapped_here" {\n\t\tsurname, others = others, surname\n\t}'),
+ ('open_unrecorded',
+  '\t\t\t_, err := x.Exec(ctx, `INSERT INTO account_opening_outcomes (opening_id, result, vfd_code, vfd_account_id, bvn_hash)',
+  '\t\t\tif w.brk == "open_unrecorded" {\n\t\t\t\treturn nil\n\t\t\t}\n\t\t\t_, err := x.Exec(ctx, `INSERT INTO account_opening_outcomes (opening_id, result, vfd_code, vfd_account_id, bvn_hash)'),
+ ('refusal_as_failed',
+  '\t\treturn w.said(ctx, r, o.id, "refused", ans.Code, refRefusalWords(ans.Code, ans.Message))',
+  '\t\tif w.brk == "refusal_as_failed" {\n\t\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t\t}\n\t\treturn w.said(ctx, r, o.id, "refused", ans.Code, refRefusalWords(ans.Code, ans.Message))'),
+ ('unclear_as_refused',
+  '\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}',
+  '\t\tif w.brk == "unclear_as_refused" {\n\t\t\treturn w.said(ctx, r, o.id, "refused", ans.Code, "VFD refused")\n\t\t}\n\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}'),
  ('rematch_skipped', '''	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {''',
   '''	if w.brk == "rematch_skipped" {
 		return r, w.sweep(ctx, &r)
@@ -214,6 +236,12 @@ hdr = '''//go:build tier1
 //	bank_refused_unrecorded     VFD's no-such-account not recorded
 //	bank_silence_as_not_found   VFD's silence recorded as no such account
 //	name_unchecked_at_send      paid to a name that is not the one recorded
+//	accounts_never_opened       members' requests never opened (0055)
+//	opens_used_bvn              a BVN that opened an account sent to VFD again
+//	names_swapped_here          the register's surname sent as the other names
+//	open_unrecorded             an account VFD opened recorded without its outcome
+//	refusal_as_failed           VFD's refusal recorded as an unclear answer
+//	unclear_as_refused          an unclear answer recorded as VFD's refusal
 package tier1
 
 import (

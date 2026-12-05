@@ -76,6 +76,8 @@ type fakeAPI struct {
 	webhook api.Webhook
 	// noEmail: started with no email sender (0034), as a server is until SES is set up.
 	noEmail bool
+	// noSeal: started with no seal key (0055): asking for an account answers 503.
+	noSeal bool
 }
 
 // The paths that need no session, as in the real server.

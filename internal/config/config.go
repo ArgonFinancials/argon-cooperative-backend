@@ -30,6 +30,10 @@ type Config struct {
 	// hmac, unsigned or off, no default; hmac needs VFD_WEBHOOK_SECRET.
 	VFDWebhook       string
 	VFDWebhookSecret []byte
+	// SealPublicKey: ARGON_SEAL_PUBLIC_KEY (base64, 32 bytes), the wallet
+	// worker's public key: a member's BVN is sealed to it (0055). Optional:
+	// without it, asking for an account answers 503 opening_unavailable.
+	SealPublicKey string
 	// The enrolment code sender for officers (internal/email, 0034):
 	// ARGON_EMAIL, ses or off, no default; ses needs EMAIL_FROM (the verified
 	// sender address) and AWS_REGION. The credentials are the instance's role.
@@ -91,6 +95,7 @@ func Load() (Config, error) {
 // loadWebhook: how VFD's notifications are taken, said and never inherited.
 // No refusal repeats the secret.
 func (c *Config) loadWebhook() error {
+	c.SealPublicKey = os.Getenv("ARGON_SEAL_PUBLIC_KEY")
 	c.VFDWebhook = os.Getenv("ARGON_VFD_WEBHOOK")
 	switch c.VFDWebhook {
 	case "off", "unsigned":

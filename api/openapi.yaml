@@ -35,6 +35,33 @@ info:
 
 components:
   schemas:
+    OpenMemberVfdAccount:
+      type: object
+      required: [bvn, dateOfBirth, pinProofId]
+      additionalProperties: false
+      properties:
+        bvn: { type: string, pattern: "^[0-9]{11}$", description: "Eleven digits. Sealed at once; never stored or logged whole." }
+        dateOfBirth: { type: string, format: date }
+        pinProofId: { type: string, format: uuid, description: "The member's own proof, minted for member_vfd_account." }
+    MemberVfdAccount:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [none, opening, opened, refused, needs_consent, failed]
+          description: |
+            none: never asked. opening: the wallet worker is opening it.
+            opened: accountNumber is theirs. refused: VFD refused (detail says
+            why; e.g. the date of birth does not match the BVN): ask again.
+            needs_consent: VFD needs the member's BVN consent first.
+            failed: VFD's answer was unclear: ask again.
+        accountNumber: { type: string, pattern: "^[0-9]{10}$", description: "Their own VFD account (VFD Microfinance Bank), when opened." }
+        bankName: { type: string, description: "VFD Microfinance Bank, when opened." }
+        bvnLast4: { type: string, pattern: "^[0-9]{4}$" }
+        requestedAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+        detail: { type: string, description: "VFD's reason, when refused, needs_consent or failed." }
     Kobo:
       type: string
       pattern: '^-?[0-9]+$'
@@ -235,7 +262,8 @@ components:
         society_founding (0051): a super admin founding a society in the app;
         founding_officer: staff appointing a founding officer, or issuing a
         founding officer's code (one proof each); society_setting: staff
-        setting a governance setting on the society's resolution.
+        setting a governance setting on the society's resolution. member_vfd_account
+        (0055): a member asking for their own VFD account.
       enum: [ledger_batch, pin_change, member_reset, phone_change, lock_release,
              signatory_reset_request, signatory_phone_request, signatory_approval,
              guarantee, guarantee_withdrawal, approval_signature, approval_rejection,
@@ -244,7 +272,7 @@ components:
              member_status, member_bank_account, bank_name_confirmation, dispute_correction,
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
-             society_founding, founding_officer, society_setting]
+             society_founding, founding_officer, society_setting, member_vfd_account]
 
     ProposePeriodClose:
       type: object
@@ -5804,6 +5832,69 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
 
+  /members/{memberId}/vfd-account:
+    get:
+      operationId: getMemberVfdAccount
+      x-argon-built: true
+      summary: The member's own VFD account, or where its opening stands
+      description: |
+        The member's own VFD account number for paying in, once opened; until
+        then, where their request stands (0055). Only the member: anyone else
+        gets 404, identical to a member that does not exist. The BVN is never
+        returned: only its last four digits.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The account, or the state of its opening.
+          content: { application/json: { schema: { $ref: "#/components/schemas/MemberVfdAccount" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "404":
+          description: Not the caller's own member record.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+    post:
+      operationId: openMemberVfdAccount
+      x-argon-built: true
+      summary: The member asks for their own VFD account (tier 1, BVN and date of birth)
+      description: |
+        The member, on their own step-up (member_vfd_account), gives their BVN
+        and date of birth. They are sealed at once for the wallet worker, which
+        alone can open them: this server keeps only the BVN's last four digits.
+        The worker asks VFD and records the account; poll GET for the outcome.
+        A refusal empties the sealed copy: to try again, type the BVN again.
+        Tier 1 (BVN and date of birth) has VFD's ₦30,000 limits; tier 2 comes later.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpenMemberVfdAccount" }
+      responses:
+        "202":
+          description: Asked; the wallet worker opens it. State "opening".
+          content: { application/json: { schema: { $ref: "#/components/schemas/MemberVfdAccount" } } }
+        "400":
+          description: bad_request (no body).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403":
+          description: step_up_required (no valid proof for member_vfd_account, the caller's own, unspent); member_not_active.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: Not the caller's own member record.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "409":
+          description: account_exists (they have their own account); opening_waiting (one is being opened).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "422":
+          description: bad_bvn (eleven digits); bad_date_of_birth (a real date, in the past, at least 16 years ago).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: opening_unavailable (this server has no key to seal for the wallet worker).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
   /members/{memberId}/contribution-claims:
     post:
       operationId: claimContribution

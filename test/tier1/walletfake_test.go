@@ -33,6 +33,12 @@
 //	bank_refused_unrecorded     VFD's no-such-account not recorded
 //	bank_silence_as_not_found   VFD's silence recorded as no such account
 //	name_unchecked_at_send      paid to a name that is not the one recorded
+//	accounts_never_opened       members' requests never opened (0055)
+//	opens_used_bvn              a BVN that opened an account sent to VFD again
+//	names_swapped_here          the register's surname sent as the other names
+//	open_unrecorded             an account VFD opened recorded without its outcome
+//	refusal_as_failed           VFD's refusal recorded as an unclear answer
+//	unclear_as_refused          an unclear answer recorded as VFD's refusal
 package tier1
 
 import (
@@ -96,6 +102,9 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 		return r, err
 	}
 	if err := w.sendNew(ctx, &r); err != nil {
+		return r, err
+	}
+	if err := w.openAccounts(ctx, &r); err != nil {
 		return r, err
 	}
 	if err := w.recordLost(ctx); err != nil {
@@ -732,4 +741,171 @@ func (w *refWallet) sweepAccount(ctx context.Context, acct string, from, to time
 	}
 	w.log.WarnContext(ctx, "deposits found in an account's history that no notification brought: kept, to be confirmed with VFD", "account_last4", refTail(acct), "found", found)
 	return "missing_found", fmt.Sprintf("%d deposit(s) in VFD's history that no notification brought: kept as notifications from the history, confirmed with VFD like any other", found), found, nil
+}
+
+
+type refOpeningRow struct {
+	id, member, society, name, phone string
+	sealed                           []byte
+}
+
+// openAccounts: every waiting request with a sealed copy, oldest first.
+func (w *refWallet) openAccounts(ctx context.Context, r *wallet.Round) error {
+	if w.cfg.Opener == nil || w.brk == "accounts_never_opened" {
+		return nil // no key: nothing can be opened here (said once, at start)
+	}
+	rows, err := w.cfg.DB.Query(ctx, `
+		SELECT o.id::text, o.member_id::text, o.society_id::text, m.full_name, m.phone, o.sealed
+		  FROM account_openings o JOIN members m ON m.id = o.member_id
+		 WHERE o.sealed IS NOT NULL
+		   AND NOT EXISTS (SELECT 1 FROM account_opening_outcomes x WHERE x.opening_id = o.id)
+		   AND ($1 = '' OR o.society_id::text = $1)
+		 ORDER BY o.requested_at`, w.cfg.Society)
+	if err != nil {
+		return err
+	}
+	var todo []refOpeningRow
+	for rows.Next() {
+		var o refOpeningRow
+		if err := rows.Scan(&o.id, &o.member, &o.society, &o.name, &o.phone, &o.sealed); err != nil {
+			rows.Close()
+			return err
+		}
+		todo = append(todo, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, o := range todo {
+		if err := w.openOne(ctx, r, o); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *refWallet) openOne(ctx context.Context, r *wallet.Round, o refOpeningRow) error {
+	d, err := w.cfg.Opener.Open(o.sealed)
+	if err != nil {
+		// Sealed to another key (a key changed) or damaged: nobody can open it.
+		w.log.ErrorContext(ctx, "a member's sealed BVN cannot be opened with this worker's key: recorded failed; they ask again", "opening", o.id)
+		return w.said(ctx, r, o.id, "failed", "", "your details could not be read here: please enter them again")
+	}
+	hash := w.cfg.Opener.Hash(d.BVN)
+	var used bool
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM account_opening_outcomes WHERE result = 'opened' AND bvn_hash = $1)`, hash).Scan(&used); err != nil {
+		return err
+	}
+	if used && w.brk != "opens_used_bvn" {
+		return w.said(ctx, r, o.id, "refused", "bvn_used", "this BVN has already opened an account on Argon")
+	}
+	surname, others := refSplitName(o.name)
+	if w.brk == "names_swapped_here" {
+		surname, others = others, surname
+	}
+	ans, err := w.cfg.VFD.OpenAccount(ctx, vfd.Person{Surname: surname, OtherNames: others, BVN: d.BVN, DOB: d.DOB, Phone: refLocalPhone(o.phone)})
+	if err != nil {
+		return err
+	}
+	switch ans.Outcome {
+	case vfd.Accepted:
+		client := ans.ClientID
+		if strings.TrimSpace(client) == "" {
+			client = "account:" + ans.AccountNo // VFD gave no client id: the account names it
+		}
+		err := pgx.BeginFunc(ctx, w.cfg.DB, func(x pgx.Tx) error {
+			var acct string
+			if err := x.QueryRow(ctx, `INSERT INTO vfd_accounts (society_id, member_id, account_number, vfd_client_id, how)
+				VALUES ($1, $2, $3, $4, 'opened_here') RETURNING id::text`, o.society, o.member, ans.AccountNo, client).Scan(&acct); err != nil {
+				return err
+			}
+			if w.brk == "open_unrecorded" {
+				return nil
+			}
+			_, err := x.Exec(ctx, `INSERT INTO account_opening_outcomes (opening_id, result, vfd_code, vfd_account_id, bvn_hash) VALUES ($1, 'opened', $2, $3, $4)`,
+				o.id, ans.Code, acct, hash)
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("wallet: recording the account VFD opened (opening %s): %w", o.id, err)
+		}
+		r.Opened++
+		w.log.InfoContext(ctx, "a member's account opened", "opening", o.id, "account_last4", refLast4(ans.AccountNo))
+		return nil
+	case vfd.Exists:
+		return w.said(ctx, r, o.id, "refused", ans.Code, "VFD already has an account for this BVN: an officer will look into it with you")
+	case vfd.Refused:
+		if w.brk == "refusal_as_failed" {
+			return w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")
+		}
+		return w.said(ctx, r, o.id, "refused", ans.Code, refRefusalWords(ans.Code, ans.Message))
+	default: // not reached, or an answer that could not be read
+		if w.brk == "unclear_as_refused" {
+			return w.said(ctx, r, o.id, "refused", ans.Code, "VFD refused")
+		}
+		return w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")
+	}
+}
+
+// said: an outcome without an account.
+func (w *refWallet) said(ctx context.Context, r *wallet.Round, opening, result, code, detail string) error {
+	if _, err := w.cfg.DB.Exec(ctx, `INSERT INTO account_opening_outcomes (opening_id, result, vfd_code, detail) VALUES ($1, $2, $3, $4)`,
+		opening, result, refNzs(code), detail); err != nil {
+		return fmt.Errorf("wallet: recording an opening's outcome (%s): %w", opening, err)
+	}
+	r.OpenRefused++
+	w.log.InfoContext(ctx, "a member's account was not opened", "opening", opening, "result", result, "code", code)
+	return nil
+}
+
+// refusalWords: VFD's refusals met (docs/VFD_INTEGRATION.md), in the member's words.
+func refRefusalWords(code, message string) string {
+	switch code {
+	case "102":
+		return "VFD found no such BVN: check the eleven digits and try again"
+	case "103":
+		return "the date of birth does not match your BVN: use the one your bank has"
+	case "199":
+		return "VFD said a detail is missing: check your name and phone with your society, then try again"
+	}
+	if m := strings.TrimSpace(message); m != "" && len(m) <= 200 && !strings.ContainsAny(m, "0123456789") {
+		return "VFD refused: " + m
+	}
+	return "VFD refused to open the account (code " + code + ")"
+}
+
+// splitName: the register's name as VFD's lastname and firstname: the last
+// word as the surname, the rest as the other names (a one-word name is both).
+func refSplitName(full string) (surname, others string) {
+	f := strings.Fields(full)
+	switch len(f) {
+	case 0:
+		return "", ""
+	case 1:
+		return f[0], f[0]
+	}
+	return f[len(f)-1], strings.Join(f[:len(f)-1], " ")
+}
+
+// localPhone: +234XXXXXXXXXX as 0XXXXXXXXXX, VFD's form; anything else as is.
+func refLocalPhone(p string) string {
+	if strings.HasPrefix(p, "+234") && len(p) == 14 {
+		return "0" + p[4:]
+	}
+	return p
+}
+
+func refLast4(s string) string {
+	if len(s) < 4 {
+		return ""
+	}
+	return s[len(s)-4:]
+}
+
+func refNzs(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

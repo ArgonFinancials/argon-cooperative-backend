@@ -9,6 +9,7 @@ import (
 
 	"github.com/argon/backend/internal/config"
 	"github.com/argon/backend/internal/db"
+	"github.com/argon/backend/internal/seal"
 	"github.com/argon/backend/internal/vfd"
 	"github.com/argon/backend/internal/wallet"
 )
@@ -36,7 +37,19 @@ func runWallet(log *slog.Logger) int {
 		log.Error("vfd client", "err", err)
 		return 1
 	}
-	w, err := wallet.New(wallet.Config{DB: pool, VFD: client, Log: log})
+	wc := wallet.Config{DB: pool, VFD: client, Log: log}
+	// A member's sealed BVN, opened here alone (0055). None: no account is
+	// opened, and the API's requests wait.
+	if cfg.SealPrivateKey != "" {
+		o, err := seal.NewOpener(cfg.SealPrivateKey)
+		if err != nil {
+			log.Error("ARGON_SEAL_PRIVATE_KEY", "err", err)
+			return 1
+		}
+		wc.Opener = &o
+	}
+	log.Info("opening members' accounts", "on", wc.Opener != nil)
+	w, err := wallet.New(wc)
 	if err != nil {
 		log.Error("wallet", "err", err)
 		return 1
@@ -55,7 +68,7 @@ func runWallet(log *slog.Logger) int {
 		if err != nil {
 			log.Error("wallet tick failed; the next tick tries again", "err", err)
 		} else if r != (wallet.Round{}) {
-			log.Info("wallet tick", "sent", r.Sent, "asked", r.Asked, "paid", r.Paid, "failed", r.Failed, "waiting", r.Waiting)
+			log.Info("wallet tick", "sent", r.Sent, "asked", r.Asked, "paid", r.Paid, "failed", r.Failed, "waiting", r.Waiting, "opened", r.Opened, "not_opened", r.OpenRefused)
 		}
 		select {
 		case <-ctx.Done():

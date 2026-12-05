@@ -150,6 +150,10 @@ func vfdAnswerMode(w http.ResponseWriter, mode string) {
 		w.Write([]byte(`{"status":"00","message":"Successful Creation","data":{"accountNo":1007654321,"clientId":"C-900"}}`))
 	case "open_929":
 		w.Write([]byte(`{"status":"929","message":"Client Account Exists","data":{}}`))
+	case "open_fresh": // a new account number each time (0055: one test may open several)
+		w.Write([]byte(`{"status":"00","message":"Successful Creation","data":{"accountNo":"` + vfdNumber() + `","clientId":"C-901"}}`))
+	case "open_103":
+		w.Write([]byte(`{"status":"103","message":"Date of birth mismatch","data":{}}`))
 	case "open_another_ok":
 		w.Write([]byte(`{"status":"00","message":"Successful","data":{"accountNo":"1009990001","clientId":"C-900"}}`))
 	case "":

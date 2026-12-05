@@ -25,6 +25,7 @@ import (
 	"github.com/argon/backend/internal/config"
 	"github.com/argon/backend/internal/db"
 	"github.com/argon/backend/internal/email"
+	"github.com/argon/backend/internal/seal"
 )
 
 func main() {
@@ -47,6 +48,12 @@ func main() {
 	// person's PIN and its hash. A PIN on stdin is checked by the same rule
 	// as any new PIN; none (an empty line) draws one that passes. Prints the
 	// PIN and the hash on one line; nothing is stored or logged here.
+	// The operator's one-time step (0055): the key pair a member's BVN is
+	// sealed with. Printed once: the public half for the API, the private
+	// half for the wallet worker only.
+	if len(os.Args) == 2 && os.Args[1] == "seal-keygen" {
+		os.Exit(runSealKeygen())
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "demo-pin" {
 		os.Exit(runDemoPIN(os.Args[2:]))
 	}
@@ -94,6 +101,17 @@ func main() {
 		// The host's backup gate, mounted read-only (founding in the app, 0051).
 		GateFile: api.DefaultGateFile}
 	log.Info("VFD's notifications", "mode", cfg.VFDWebhook)
+	// A member's BVN, sealed for the wallet worker (0055): with its public key
+	// only. None: asking for an account answers 503 opening_unavailable.
+	if cfg.SealPublicKey != "" {
+		sl, err := seal.NewSealer(cfg.SealPublicKey)
+		if err != nil {
+			log.Error("ARGON_SEAL_PUBLIC_KEY", "err", err)
+			os.Exit(1)
+		}
+		deps.Sealer = &sl
+	}
+	log.Info("account opening from the app", "on", deps.Sealer != nil)
 	// Officers' enrolment codes by email (0034): SES with the instance's role,
 	// or off (the slip still works; issuing by email answers 503).
 	// Or smtp (2026-12-03): the mail account the wallet's kind of sender uses.

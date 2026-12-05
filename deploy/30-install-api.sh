@@ -79,6 +79,18 @@ MAIL_USERNAME=${MAIL_USERNAME}
 MAIL_PASSWORD=${MAIL_PASSWORD}" ;;
   *) die "ARGON_EMAIL must be smtp, ses or off: add ARGON_EMAIL=off to $ARGON_ENV until a sender is set up (deploy/README.md, a new key on an existing instance)" ;;
 esac
+# A member opening their own VFD account from the app (0055): a key pair from
+# "argon-api seal-keygen". The API holds the public half (it seals the BVN);
+# the wallet worker the private half (it alone opens it). Both or neither:
+# with neither, asking from the app answers "not yet".
+seal_api="" seal_wallet=""
+if [[ -n ${ARGON_SEAL_PUBLIC_KEY:-} || -n ${ARGON_SEAL_PRIVATE_KEY:-} ]]; then
+  require_env ARGON_SEAL_PUBLIC_KEY ARGON_SEAL_PRIVATE_KEY
+  [[ $ARGON_SEAL_PUBLIC_KEY =~ ^[A-Za-z0-9+/]{43}=$ && $ARGON_SEAL_PRIVATE_KEY =~ ^[A-Za-z0-9+/]{43}=$ ]]     || die "ARGON_SEAL_PUBLIC_KEY and ARGON_SEAL_PRIVATE_KEY must be the two lines argon-api seal-keygen printed"
+  [[ $ARGON_SEAL_PUBLIC_KEY != "$ARGON_SEAL_PRIVATE_KEY" ]] || die "the seal keys are the same: use the two lines argon-api seal-keygen printed"
+  seal_api="ARGON_SEAL_PUBLIC_KEY=${ARGON_SEAL_PUBLIC_KEY}"
+  seal_wallet="ARGON_SEAL_PRIVATE_KEY=${ARGON_SEAL_PRIVATE_KEY}"
+fi
 cat > /etc/argon/argon.env <<EOF
 DATABASE_URL=postgres://argon_app:${ARGON_APP_PASSWORD}@postgres:5432/${ARGON_DB}?sslmode=disable
 AUTH_DATABASE_URL=postgres://argon_auth:${ARGON_AUTH_PASSWORD}@postgres:5432/${ARGON_DB}?sslmode=disable
@@ -90,6 +102,7 @@ ARGON_ALLOWED_ORIGINS=${ARGON_ALLOWED_ORIGINS:-}
 ${sms_env}
 ${hook_env}
 ${email_env}
+${seal_api}
 EOF
 # The wallet worker (stage 3): its own file, its own role (argon_wallet, the
 # only one that writes what VFD said). ARGON_VFD is said, never inherited:
@@ -123,6 +136,7 @@ esac
 cat > /etc/argon/wallet.env <<EOF
 WALLET_DATABASE_URL=postgres://argon_wallet:${ARGON_WALLET_PASSWORD}@postgres:5432/${ARGON_DB}?sslmode=disable
 ${vfd_env}
+${seal_wallet}
 EOF
 chmod 0600 /etc/argon/argon.env /etc/argon/wallet.env "$ARGON_ENV"
 ok "image argon-api:$ARGON_RELEASE and /opt/argon/bin/tier1.test ready; the API is NOT started"

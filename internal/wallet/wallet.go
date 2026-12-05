@@ -47,6 +47,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/argon/backend/internal/seal"
 	"github.com/argon/backend/internal/vfd"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -72,6 +73,9 @@ type Round struct {
 	Rematched int
 	// Checked: members' bank details VFD answered about (0040: found or not).
 	Checked int
+	// Opened: members' own accounts opened (0055); OpenRefused: requests
+	// answered without one (refused, failed).
+	Opened, OpenRefused int
 }
 
 type Config struct {
@@ -96,6 +100,8 @@ type Config struct {
 	// Society: one society's holds and transfers only; empty, every society.
 	// Production runs one worker for all; the tests run one per world.
 	Society string
+	// Opener: opens a member's sealed BVN (0055). nil: no account is opened.
+	Opener *seal.Opener
 }
 
 type worker struct {
@@ -142,6 +148,9 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 		return r, err
 	}
 	if err := w.sendNew(ctx, &r); err != nil {
+		return r, err
+	}
+	if err := w.openAccounts(ctx, &r); err != nil {
 		return r, err
 	}
 	if err := w.recordLost(ctx); err != nil {

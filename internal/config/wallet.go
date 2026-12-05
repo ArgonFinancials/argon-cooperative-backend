@@ -20,6 +20,10 @@ type Wallet struct {
 	// with NO token here. Exactly one of the two.
 	VFDProxyKey []byte
 	Tick        time.Duration
+	// SealPrivateKey: ARGON_SEAL_PRIVATE_KEY (base64, 32 bytes): opens a
+	// member's sealed BVN to open their account (0055). Optional: without it
+	// the worker opens no accounts, and says so.
+	SealPrivateKey string
 }
 
 // LoadWallet reads the worker's settings. ARGON_VFD is said, never inherited:
@@ -57,6 +61,7 @@ func LoadWallet() (Wallet, error) {
 		}
 		w.VFDProxyKey = b
 	}
+	w.SealPrivateKey = os.Getenv("ARGON_SEAL_PRIVATE_KEY")
 	w.Tick = 30 * time.Second
 	if s := os.Getenv("WALLET_TICK"); s != "" {
 		d, err := time.ParseDuration(s)
