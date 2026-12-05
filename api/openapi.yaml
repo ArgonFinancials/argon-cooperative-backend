@@ -35,6 +35,13 @@ info:
 
 components:
   schemas:
+    ChangeOwnPin:
+      type: object
+      additionalProperties: false
+      required: [newPin, pinProofId]
+      properties:
+        newPin: { type: string, description: "Six digits. Never logged, never returned." }
+        pinProofId: { type: string, format: uuid, description: "A proof for pin_change: the CURRENT PIN, entered at POST /auth/pin-proofs." }
     OpenMemberVfdAccount:
       type: object
       required: [bvn, dateOfBirth, pinProofId]
@@ -5694,6 +5701,39 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /me/pin:
+    put:
+      operationId: changeOwnPin
+      x-argon-built: true
+      summary: The caller changes their own PIN
+      description: |
+        Anyone signed in (a member, an officer, Argon staff) changes their own
+        PIN, on a step-up for pin_change: they enter their CURRENT PIN at
+        POST /auth/pin-proofs first, and send the new one with that proof.
+        The new PIN follows the one rule every PIN follows (six digits, not a
+        trivial one, not the end of their own phone number): refused before the
+        proof is spent. Their other sessions end (those devices ask for the new
+        PIN); this session and every known device stay.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangeOwnPin" }
+      responses:
+        "204":
+          description: Changed. Every other session of the caller has ended.
+        "400":
+          description: bad_request (no body).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403":
+          description: step_up_required (no valid proof for pin_change, the caller's own, unspent, from this session).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "422":
+          description: pin_not_allowed (not six digits, a trivial PIN, or the end of the caller's own phone number); the message says which.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
 
   # ---- WITHDRAWAL REQUESTS: raised, and listed (0016) ----------------------------
   /societies/{societyId}/withdrawal-requests:

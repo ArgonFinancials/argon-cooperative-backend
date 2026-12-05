@@ -42,6 +42,9 @@ type Deps struct {
 	// Sealer: seals a member's BVN for the wallet worker (0055; internal/seal).
 	// nil: no key, and asking for an account answers 503 opening_unavailable.
 	Sealer *seal.Sealer
+	// Argon: the parameters a PIN set here (PUT /me/pin) is hashed with.
+	// nil: auth.ServerArgon, the server's own.
+	Argon *auth.Argon2
 }
 
 type server struct {
@@ -54,6 +57,7 @@ type server struct {
 	sms      auth.SMS
 	gateFile string
 	sealer   *seal.Sealer
+	argon    auth.Argon2
 	// appOrigin: the app's address, for the link in an enrolment email (the
 	// first allowed origin; "" when none).
 	appOrigin string
@@ -77,6 +81,10 @@ func NewServer(d Deps) (http.Handler, error) {
 		return nil, errors.New("api: Deps.CSRFKey is required")
 	}
 	s := &server{db: d.DB, log: d.Log, auth: d.Auth, csrfKey: d.CSRFKey, webhook: d.VFDWebhook, email: d.Email, sms: d.SMS, gateFile: d.GateFile, sealer: d.Sealer}
+	s.argon = auth.ServerArgon
+	if d.Argon != nil {
+		s.argon = *d.Argon
+	}
 	if len(d.AllowedOrigins) > 0 {
 		s.appOrigin = d.AllowedOrigins[0]
 	}

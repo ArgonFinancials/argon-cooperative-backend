@@ -58,7 +58,7 @@ func apiServer(t *testing.T) *httptest.Server {
 		if serr != nil {
 			t.Fatalf("FIXTURE: cannot construct the auth service: %v", serr)
 		}
-		h, err = api.NewServer(api.Deps{DB: app, Auth: svc, CSRFKey: testCSRFKey, Email: testMail, SMS: testNoticeSMS, GateFile: testGateFile, Sealer: testSealer})
+		h, err = api.NewServer(api.Deps{DB: app, Auth: svc, CSRFKey: testCSRFKey, Email: testMail, SMS: testNoticeSMS, GateFile: testGateFile, Sealer: testSealer, Argon: &testArgon})
 		if err != nil {
 			t.Fatalf("FIXTURE: cannot construct the API: %v", err)
 		}
