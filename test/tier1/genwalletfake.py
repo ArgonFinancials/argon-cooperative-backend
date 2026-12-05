@@ -163,6 +163,8 @@ BREAKS = [
   """SELECT EXISTS (SELECT 1 FROM vfd_bank_lists WHERE taken_at > now() - make_interval(secs => $1)) AND NOT $2`, w.cfg.BanksEvery.Seconds(), w.brk == "banks_taken_every_time").Scan(&fresh)"""),
  ('pays_unopened_society', '''		   AND EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL)\n''',
   '''		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))\n'''),
+ ('deposits_unmatched', '''`SELECT society_id::text FROM vfd_accounts WHERE account_number = $1`, q.ToAcct)''',
+  '''`SELECT society_id::text FROM vfd_accounts WHERE account_number = $1 AND (member_id IS NULL OR NOT $2)`, q.ToAcct, w.brk == "deposits_unmatched")'''),
  ('accounts_never_opened',
   '\tif w.cfg.Opener == nil {',
   '\tif w.cfg.Opener == nil || w.brk == "accounts_never_opened" {'),
@@ -236,6 +238,7 @@ hdr = '''//go:build tier1
 //	bank_refused_unrecorded     VFD's no-such-account not recorded
 //	bank_silence_as_not_found   VFD's silence recorded as no such account
 //	name_unchecked_at_send      paid to a name that is not the one recorded
+//	deposits_unmatched          money into a member's own account taken as no account of ours (0056)
 //	accounts_never_opened       members' requests never opened (0055)
 //	opens_used_bvn              a BVN that opened an account sent to VFD again
 //	names_swapped_here          the register's surname sent as the other names

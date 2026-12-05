@@ -91,9 +91,15 @@ func TestWalletInflow03_AnInflowIsRecordedOncePerVFDReference(t *testing.T) {
 func TestWalletInflow04_AnInflowLandsInTheSocietysOwnAccount(t *testing.T) {
 	w := newWalletWorld(t)
 	other := newWalletWorld(t)
-	for _, c := range []struct{ acct, what string }{
-		{w.memAcct, "a member's own account"}, {other.socAcct, "another society's account"}, {"1099999999", "an account nobody recorded"},
-	} {
+	cases := []struct{ acct, what string }{
+		{other.socAcct, "another society's account"}, {other.memAcct, "another society's member's own account"}, {"1099999999", "an account nobody recorded"},
+	}
+	// From 0056 money into the society's own member's account is theirs, their
+	// savings (suite 0056 tests it); before it, refused like any other.
+	if !depositEra() {
+		cases = append(cases, struct{ acct, what string }{w.memAcct, "a member's own account"})
+	}
+	for _, c := range cases {
 		_, err := vfdInflow(w.c.s.id, c.acct, vfdRefNew(), 500000)
 		refused(t, err, "an inflow to "+c.what, refusedAs("vfd_inflow_to_society_account"))
 	}
@@ -201,4 +207,11 @@ func TestWalletInflow_Control_WhatIsSettledIsNotAnException(t *testing.T) {
 	for k := range vfdExceptions(t, w.c.s.id) {
 		t.Fatalf("NOISE — %s is an exception, and it is settled", k)
 	}
+}
+
+// depositEra: 0056 is applied (a posting may be a member's deposit).
+func depositEra() bool {
+	var yes bool
+	db.QueryRow(bg(), `SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vfd_inflow_postings_how_check' AND pg_get_constraintdef(oid) LIKE '%deposit%')`).Scan(&yes)
+	return yes
 }

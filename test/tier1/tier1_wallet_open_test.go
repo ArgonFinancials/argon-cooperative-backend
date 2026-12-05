@@ -156,3 +156,22 @@ func TestWalletWorker26_AnUnclearAnswerFailsAndAnExistingClientIsRefused(t *test
 		t.Fatalf("WRONG OUTCOME — VFD's 929 recorded as %+v; want refused 929, an officer to look into it", o)
 	}
 }
+
+// 0056: money VFD confirms into a member's own account is theirs, their
+// savings, at once (the database posts it; the worker records VFD's word).
+func TestWalletWorker27_MoneyIntoAMembersOwnAccountIsTheirSavings(t *testing.T) {
+	w := newWalletWorld(t)
+	ref := vfdRefNew()
+	note := arrived(t, ref, w.memAcct)
+	f := newSwitchVFD(t, map[string]string{"/transactions": "requery_inflow:" + w.memAcct})
+	tick(t, walletWorkerFor(t, w.c.s.id, f.srv.URL))
+	n, kobo, acct := inflowsOf(t, ref)
+	if n != 1 || kobo != 600000 || acct != w.memAcct {
+		t.Fatalf("NOT RECORDED — %d inflow(s) of %d kobo to %s; want one, ₦6,000 as VFD says, to the member's own account (attempts %v)", n, kobo, acct, inflowAttempts(t, note))
+	}
+	var member, how string
+	fixture(t, db.QueryRow(bg(), `SELECT p.member_id::text, p.how FROM vfd_inflow_postings p JOIN vfd_inflows i ON i.id = p.inflow_id WHERE i.vfd_reference = $1`, ref).Scan(&member, &how), "the posting")
+	if member != w.bMem || how != "deposit" {
+		t.Fatalf("WRONG POSTING — credited to %s as %q; want the account's member %s, a deposit", member, how, w.bMem)
+	}
+}

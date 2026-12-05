@@ -162,6 +162,14 @@ sudo grep -qE '^ARGON_VFD_WEBHOOK=(hmac|unsigned|off)$' "$F" || { sudo sed -i '/
 sudo grep -c '^ARGON_WALLET_PASSWORD=' "$F"; sudo grep '^ARGON_VFD=\|^ARGON_VFD_WEBHOOK=' "$F"   # 1, and two lines
 ```
 
+`ARGON_SEAL_PUBLIC_KEY` and `ARGON_SEAL_PRIVATE_KEY` (2026-12-05, 0055: a member opens their own VFD account from the app) are a pair, written together and once. The API gets the public key (it seals the BVN), the wallet worker the private one (only it opens it). Without them the app says account opening is not available yet. The pair comes from the release's own `seal-keygen` straight into the file through `tee`, never shown. **Never make a new pair while requests wait:** a request sealed to the old key can no longer be opened, and is recorded failed (the member types their BVN again).
+
+```bash
+F=/etc/argon/deploy.env
+sudo grep -qE '^ARGON_SEAL_PRIVATE_KEY=[A-Za-z0-9+/]{43}=$' "$F" || { sudo sed -i '/^ARGON_SEAL_PUBLIC_KEY=/d; /^ARGON_SEAL_PRIVATE_KEY=/d' "$F"; sudo docker run --rm "argon-api:$(cat /opt/argon/src/RELEASE)" seal-keygen | sudo tee -a "$F" >/dev/null; }
+sudo grep -c '^ARGON_SEAL_' "$F"   # must print 2; the next deploy puts each half where it belongs
+```
+
 `ARGON_EMAIL` (2026-11-20, officers' enrolment codes by email, 0034) is the fifth. A decision, not a secret: `off` until a sender is set up (below: `smtp`, the mail account, or `ses`). With `off` the slip works as before and issuing by email answers 503 `email_unavailable`; the officer's screen hides the choice.
 
 ```bash

@@ -33,6 +33,7 @@
 //	bank_refused_unrecorded     VFD's no-such-account not recorded
 //	bank_silence_as_not_found   VFD's silence recorded as no such account
 //	name_unchecked_at_send      paid to a name that is not the one recorded
+//	deposits_unmatched          money into a member's own account taken as no account of ours (0056)
 //	accounts_never_opened       members' requests never opened (0055)
 //	opens_used_bvn              a BVN that opened an account sent to VFD again
 //	names_swapped_here          the register's surname sent as the other names
@@ -547,7 +548,7 @@ func (w *refWallet) confirmInflows(ctx context.Context, r *wallet.Round) error {
 		 WHERE n.kind = 'inflow'
 		   AND NOT EXISTS (SELECT 1 FROM vfd_notification_attempts a WHERE a.notification_id = n.id AND a.result IN ('confirmed', 'duplicate', 'malformed'))
 		   AND coalesce((SELECT max(a.at) FROM vfd_notification_attempts a WHERE a.notification_id = n.id), '-infinity') < now() - make_interval(secs => $1)
-		   AND ($2 = '' OR n.account_number IN (SELECT account_number FROM vfd_accounts WHERE society_id::text = $2 AND member_id IS NULL))
+		   AND ($2 = '' OR n.account_number IN (SELECT account_number FROM vfd_accounts WHERE society_id::text = $2))
 		 ORDER BY n.received_at`, w.cfg.AskEvery.Seconds(), w.cfg.Society)
 	if err != nil {
 		return fmt.Errorf("wallet: the notifications to confirm: %w", err)
@@ -595,13 +596,15 @@ func (w *refWallet) confirmInflow(ctx context.Context, r *wallet.Round, n refInf
 	if q.TxnType != "INFLOW" && w.brk != "outflow_as_inflow" && w.brk != "unconfirmed_believed" {
 		return w.attempt(ctx, n.id, "not_confirmed", fmt.Sprintf("VFD says this reference is %q, not money arriving (INFLOW)", q.TxnType))
 	}
+	// The society's own account, or one of its members' own (0056: a deposit
+	// there is the member's savings, posted by the database).
 	var society string
-	err = w.cfg.DB.QueryRow(ctx, `SELECT society_id::text FROM vfd_accounts WHERE account_number = $1 AND member_id IS NULL`, q.ToAcct).Scan(&society)
+	err = w.cfg.DB.QueryRow(ctx, `SELECT society_id::text FROM vfd_accounts WHERE account_number = $1 AND (member_id IS NULL OR NOT $2)`, q.ToAcct, w.brk == "deposits_unmatched").Scan(&society)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if w.brk == "unmatched_unsaid" {
 			return w.attempt(ctx, n.id, "confirmed", "")
 		}
-		return w.attempt(ctx, n.id, "unmatched", fmt.Sprintf("VFD says this money went to account …%s, which is no society's account", refTail(q.ToAcct)))
+		return w.attempt(ctx, n.id, "unmatched", fmt.Sprintf("VFD says this money went to account …%s, which is no account of a society or its members", refTail(q.ToAcct)))
 	}
 	if err != nil {
 		return err
