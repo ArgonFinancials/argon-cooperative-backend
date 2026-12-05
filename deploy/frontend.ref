@@ -43,4 +43,14 @@
 # is shown as set aside: the officer is told it is voided and sends a fresh
 # first half (backend 64a5057). LiveEnrolment and verify-enrolment only;
 # spec unchanged (read 2026-12-04). Its session's gate 30/30.
-f42e609c1efbd181f874e1f5cfa9e3486064fc60
+# 9cf117b: on f42e609, two commits. 9d8e7e8: Argon staff activate with their
+# work email on /activate (a credential with "@" is staff, lands on /staff); a
+# code typed into the name field is caught. 9cf117b: the members redesign,
+# piece 1: a static header on every member screen (GET /me), the platform's
+# greens, tabs Home/Contribute/Withdraw/Loans/Me, Home's four actions, the
+# society's pay-in account, the withdrawal in progress; and a service worker
+# race fixed (concurrent reads on a new session purged each other's saved
+# answers). Vendored spec identical to 2e1cd30's (read 2026-12-05), a subset
+# of this one (0055 and 0056 only add). Its session's gate 29/30 under low
+# memory; the one (verify-offline) passing alone 26/26 twice.
+9cf117b66764c0e822d68a171074c74b0ba16f32
