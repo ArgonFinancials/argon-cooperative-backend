@@ -854,7 +854,7 @@ func (w *refWallet) openOne(ctx context.Context, r *wallet.Round, o refOpeningRo
 // said: an outcome without an account.
 func (w *refWallet) said(ctx context.Context, r *wallet.Round, opening, result, code, detail string) error {
 	if _, err := w.cfg.DB.Exec(ctx, `INSERT INTO account_opening_outcomes (opening_id, result, vfd_code, detail) VALUES ($1, $2, $3, $4)`,
-		opening, result, refNzs(code), detail); err != nil {
+		opening, result, refNzs(code), refSentence(detail)); err != nil {
 		return fmt.Errorf("wallet: recording an opening's outcome (%s): %w", opening, err)
 	}
 	r.OpenRefused++
@@ -897,6 +897,19 @@ func refLocalPhone(p string) string {
 		return "0" + p[4:]
 	}
 	return p
+}
+
+// sentence: the member reads it as given: a capital first letter, a full stop.
+func refSentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
 }
 
 func refLast4(s string) string {

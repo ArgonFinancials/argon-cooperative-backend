@@ -534,5 +534,15 @@ BEGIN
   END IF;
 END $$;
 
+-- 0057: A PERSON REVOKES ONE OF THEIR OWN DEVICES. The app records the act
+-- naming the device; the act's own effect (SECURITY DEFINER) revokes it and
+-- ends its sessions: the app still writes no device and no session itself.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'credential_acts' AND column_name = 'target_device_id') THEN
+    GRANT SELECT (target_device_id), INSERT (target_device_id) ON credential_acts TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

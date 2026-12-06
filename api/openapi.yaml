@@ -35,6 +35,22 @@ info:
 
 components:
   schemas:
+    OwnDevice:
+      type: object
+      required: [deviceId, trustedAt, signedIn, current]
+      properties:
+        deviceId: { type: string, format: uuid }
+        trustedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        lastSignedInAt: { type: string, format: date-time, nullable: true }
+        signedIn: { type: boolean, description: "Someone is signed in on it now." }
+        current: { type: boolean, description: "The device this session is on." }
+    RevokeOwnDevice:
+      type: object
+      additionalProperties: false
+      required: [pinProofId]
+      properties:
+        pinProofId: { type: string, format: uuid, description: "A proof for device_revocation." }
     ChangeOwnPin:
       type: object
       additionalProperties: false
@@ -270,7 +286,8 @@ components:
         founding_officer: staff appointing a founding officer, or issuing a
         founding officer's code (one proof each); society_setting: staff
         setting a governance setting on the society's resolution. member_vfd_account
-        (0055): a member asking for their own VFD account.
+        (0055): a member asking for their own VFD account. device_revocation
+        (0057): a person revoking one of their own devices.
       enum: [ledger_batch, pin_change, member_reset, phone_change, lock_release,
              signatory_reset_request, signatory_phone_request, signatory_approval,
              guarantee, guarantee_withdrawal, approval_signature, approval_rejection,
@@ -279,7 +296,7 @@ components:
              member_status, member_bank_account, bank_name_confirmation, dispute_correction,
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
-             society_founding, founding_officer, society_setting, member_vfd_account]
+             society_founding, founding_officer, society_setting, member_vfd_account, device_revocation]
 
     ProposePeriodClose:
       type: object
@@ -5733,6 +5750,56 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
         "422":
           description: pin_not_allowed (not six digits, a trivial PIN, or the end of the caller's own phone number); the message says which.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+
+  /me/devices:
+    get:
+      operationId: listOwnDevices
+      x-argon-built: true
+      summary: The caller's own devices, newest first
+      description: |
+        Every device the caller has trusted (enrolled or signed in with a code),
+        whether it is signed in now, when it last signed in, and which one this
+        is. A revoked device stays listed, with when.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The caller's devices.
+          content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/OwnDevice" } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /me/devices/{deviceId}/revocation:
+    post:
+      operationId: revokeOwnDevice
+      x-argon-built: true
+      summary: The caller revokes one of their own devices
+      description: |
+        On a step-up for device_revocation (0057). The device is revoked for
+        good and everyone signed in on it is signed out; signing in there again
+        needs a new code. Not the device this session is on (sign out instead).
+        Anyone else's device: 404, identical to one that does not exist.
+      security: [{ session: [] }]
+      parameters:
+        - { name: deviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RevokeOwnDevice" }
+      responses:
+        "204":
+          description: Revoked; its sessions ended.
+        "400":
+          description: bad_request (no body).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403":
+          description: step_up_required (no valid proof for device_revocation, the caller's own, unspent).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: Not one of the caller's devices.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "409":
+          description: device_not_this_one (the device this session is on); device_revoked_already.
           content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
 
   # ---- WITHDRAWAL REQUESTS: raised, and listed (0016) ----------------------------

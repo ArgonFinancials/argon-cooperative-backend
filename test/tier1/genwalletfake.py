@@ -25,7 +25,7 @@ w = cut(w, '// New returns the worker', '\n}\n')
 
 o_open = body('internal/wallet/open.go')
 for old, new in [('openingRow', 'refOpeningRow'), ('splitName(', 'refSplitName('), ('localPhone(', 'refLocalPhone('),
-                 ('last4(', 'refLast4('), ('nzs(', 'refNzs('), ('refusalWords(', 'refRefusalWords(')]:
+                 ('last4(', 'refLast4('), ('nzs(', 'refNzs('), ('refusalWords(', 'refRefusalWords('), ('sentence(', 'refSentence(')]:
     o_open = o_open.replace(old, new)
 src = w + '\n' + f + '\n' + o_open
 src = src.replace('(w *worker)', '(w *refWallet)')

@@ -53,4 +53,11 @@
 # answers). Vendored spec identical to 2e1cd30's (read 2026-12-05), a subset
 # of this one (0055 and 0056 only add). Its session's gate 29/30 under low
 # memory; the one (verify-offline) passing alone 26/26 twice.
-9cf117b66764c0e822d68a171074c74b0ba16f32
+# 9dc9629: on 9cf117b, a member opens their own account at VFD from the app
+# (0055): the card on Home and Contribute (ask with BVN and date of birth on a
+# PIN, then opening / opened / refused / needs consent, as the wallet answers).
+# Vendored spec identical to 121277d's (read 2026-12-06), a subset of this one
+# (0057 only adds). Its session: the card end to end against the dev API at
+# 121277d with a stand-in for VFD deciding each answer (opened, refused,
+# failed, needs consent).
+9dc962973294f1aac5efe88df97efd8a7489f65a
