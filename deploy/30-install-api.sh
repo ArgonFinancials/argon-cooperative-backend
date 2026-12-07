@@ -105,7 +105,8 @@ ${email_env}
 ${seal_api}
 EOF
 # The wallet worker (stage 3): its own file, its own role (argon_wallet, the
-# only one that writes what VFD said). ARGON_VFD is said, never inherited:
+# only one that writes what VFD said). It also tells members of their money
+# by SMS (0058), on the API's own SMS settings (sms_env, above). ARGON_VFD is said, never inherited:
 # off until VFD's credentials are in deploy.env, and the worker then refuses
 # to start, saying so.
 require_env ARGON_WALLET_PASSWORD
@@ -137,6 +138,7 @@ cat > /etc/argon/wallet.env <<EOF
 WALLET_DATABASE_URL=postgres://argon_wallet:${ARGON_WALLET_PASSWORD}@postgres:5432/${ARGON_DB}?sslmode=disable
 ${vfd_env}
 ${seal_wallet}
+${sms_env}
 EOF
 chmod 0600 /etc/argon/argon.env /etc/argon/wallet.env "$ARGON_ENV"
 ok "image argon-api:$ARGON_RELEASE and /opt/argon/bin/tier1.test ready; the API is NOT started"

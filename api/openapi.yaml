@@ -35,6 +35,40 @@ info:
 
 components:
   schemas:
+    NotificationList:
+      type: object
+      required: [unread, items]
+      properties:
+        unread: { type: integer, description: "How many of the caller's notifications are newer than seenUpTo (all of them, not only those listed)." }
+        seenUpTo: { type: string, format: date-time, nullable: true, description: "How far the caller has read; null: never." }
+        items:
+          type: array
+          description: The newest 50, newest first.
+          items: { $ref: "#/components/schemas/Notification" }
+    Notification:
+      type: object
+      required: [id, kind, at]
+      properties:
+        id: { type: string, description: "The record it comes from: unique within its kind." }
+        kind:
+          type: string
+          enum: [money_in, money_out, withdrawal_signed, withdrawal_failed, account_opened, account_not_opened, pin_changed, device_removed]
+          description: |
+            money_in: money credited to their savings from VFD (0058). money_out: a withdrawal VFD paid.
+            withdrawal_signed: a signatory signed their withdrawal (detail: the post). withdrawal_failed:
+            VFD did not pay it; the money is back in their savings. account_opened / account_not_opened:
+            the answer to their own VFD account request (detail: VFD's words when not opened).
+            pin_changed: detail by_you or reset_by_your_society. device_removed: they removed one of their devices.
+        at: { type: string, format: date-time }
+        societyName: { type: string, nullable: true }
+        amountKobo: { type: integer, format: int64, nullable: true }
+        detail: { type: string, nullable: true }
+    MarkNotificationsSeen:
+      type: object
+      additionalProperties: false
+      required: [upTo]
+      properties:
+        upTo: { type: string, format: date-time, description: "Read up to here: never moves back, never past now." }
     OwnDevice:
       type: object
       required: [deviceId, trustedAt, signedIn, current]
@@ -5752,6 +5786,43 @@ paths:
           description: pin_not_allowed (not six digits, a trivial PIN, or the end of the caller's own phone number); the message says which.
           content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
 
+  /me/notifications:
+    get:
+      operationId: listOwnNotifications
+      x-argon-built: true
+      summary: The caller's notifications, newest first, with how many are unread
+      description: |
+        Built from what happened (0058), never written for the list: money into their savings
+        and withdrawals paid (each also sent once by SMS), signatures on and failures of their
+        withdrawals, the answer to their VFD account request, their PIN changed, a device removed.
+        Only the caller's own, across every society they are a member of.
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: The caller's notifications.
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationList" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+  /me/notifications/seen:
+    put:
+      operationId: markOwnNotificationsSeen
+      x-argon-built: true
+      summary: The caller has read their notifications up to a time
+      description: |
+        Moves the caller's read mark to upTo: never back (an older upTo changes nothing) and
+        never past the server's now (a later one is taken as now).
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MarkNotificationsSeen" }
+      responses:
+        "204":
+          description: Marked.
+        "400":
+          description: bad_request (no body).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
   /me/devices:
     get:
       operationId: listOwnDevices

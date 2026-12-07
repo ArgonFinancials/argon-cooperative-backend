@@ -24,6 +24,10 @@ type Wallet struct {
 	// member's sealed BVN to open their account (0055). Optional: without it
 	// the worker opens no accounts, and says so.
 	SealPrivateKey string
+	// SMS: ARGON_SMS, as the API's (termii or refusing): the members told of
+	// their money (0058). refusing: every notice recorded no_sender.
+	SMS                                     string
+	TermiiURL, TermiiAPIKey, TermiiSenderID string
 }
 
 // LoadWallet reads the worker's settings. ARGON_VFD is said, never inherited:
@@ -62,6 +66,20 @@ func LoadWallet() (Wallet, error) {
 		w.VFDProxyKey = b
 	}
 	w.SealPrivateKey = os.Getenv("ARGON_SEAL_PRIVATE_KEY")
+	w.SMS = os.Getenv("ARGON_SMS")
+	switch w.SMS {
+	case "refusing":
+	case "termii":
+		w.TermiiURL, w.TermiiAPIKey, w.TermiiSenderID = os.Getenv("TERMII_URL"), os.Getenv("TERMII_API_KEY"), os.Getenv("TERMII_SENDER_ID")
+		switch {
+		case !strings.HasPrefix(w.TermiiURL, "https://"):
+			return w, fmt.Errorf("ARGON_SMS=termii: TERMII_URL must be set, and https (the key travels in the body)")
+		case w.TermiiAPIKey == "" || w.TermiiSenderID == "":
+			return w, fmt.Errorf("ARGON_SMS=termii: TERMII_API_KEY and TERMII_SENDER_ID must be set")
+		}
+	default:
+		return w, fmt.Errorf("ARGON_SMS must be set to termii or refusing for the wallet worker, as for the API (it tells members of their money, 0058)")
+	}
 	w.Tick = 30 * time.Second
 	if s := os.Getenv("WALLET_TICK"); s != "" {
 		d, err := time.ParseDuration(s)

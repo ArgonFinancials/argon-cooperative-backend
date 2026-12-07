@@ -544,5 +544,25 @@ BEGIN
   END IF;
 END $$;
 
+-- 0058: A MEMBER IS TOLD WHEN MONEY MOVES. The money events write the
+-- notices (their own triggers, SECURITY DEFINER): no role writes one. The
+-- wallet worker reads them with the phone and the society's name, sends the
+-- SMS, and records what came of it once (never the text, never the number).
+-- The app reads them for the member's list, and keeps how far each person has
+-- read it (its own row, the handler's WHERE: the caller's).
+DO $$
+BEGIN
+  IF to_regclass('public.money_notices') IS NOT NULL THEN
+    GRANT SELECT ON money_notices, money_notice_sends TO argon_app;
+    GRANT SELECT, INSERT (user_id, seen_up_to), UPDATE (seen_up_to) ON notification_reads TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT SELECT ON money_notices, money_notice_sends TO argon_wallet;
+      GRANT SELECT (id, registered_name) ON societies TO argon_wallet;
+      GRANT SELECT (id, society_id, full_name, phone, status) ON members TO argon_wallet;
+      GRANT INSERT (id, notice_id, outcome, provider_message_id, provider_code) ON money_notice_sends TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

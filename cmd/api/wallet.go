@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/argon/backend/internal/auth"
 	"github.com/argon/backend/internal/config"
 	"github.com/argon/backend/internal/db"
 	"github.com/argon/backend/internal/seal"
@@ -49,6 +50,17 @@ func runWallet(log *slog.Logger) int {
 		wc.Opener = &o
 	}
 	log.Info("opening members' accounts", "on", wc.Opener != nil)
+	// Members told of their money by SMS (0058). refusing: no sender, and
+	// every notice is recorded no_sender.
+	if cfg.SMS == "termii" {
+		sms, err := auth.NewTermii(auth.TermiiConfig{URL: cfg.TermiiURL, APIKey: cfg.TermiiAPIKey, SenderID: cfg.TermiiSenderID, Log: log})
+		if err != nil {
+			log.Error("the money SMS sender", "err", err)
+			return 1
+		}
+		wc.SMS = sms
+	}
+	log.Info("telling members of their money by SMS", "on", wc.SMS != nil)
 	w, err := wallet.New(wc)
 	if err != nil {
 		log.Error("wallet", "err", err)
@@ -68,7 +80,7 @@ func runWallet(log *slog.Logger) int {
 		if err != nil {
 			log.Error("wallet tick failed; the next tick tries again", "err", err)
 		} else if r != (wallet.Round{}) {
-			log.Info("wallet tick", "sent", r.Sent, "asked", r.Asked, "paid", r.Paid, "failed", r.Failed, "waiting", r.Waiting, "opened", r.Opened, "not_opened", r.OpenRefused)
+			log.Info("wallet tick", "sent", r.Sent, "asked", r.Asked, "paid", r.Paid, "failed", r.Failed, "waiting", r.Waiting, "opened", r.Opened, "not_opened", r.OpenRefused, "told", r.Told, "untold", r.Untold)
 		}
 		select {
 		case <-ctx.Done():

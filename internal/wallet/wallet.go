@@ -47,6 +47,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/argon/backend/internal/auth"
 	"github.com/argon/backend/internal/seal"
 	"github.com/argon/backend/internal/vfd"
 	"github.com/jackc/pgx/v5"
@@ -76,6 +77,9 @@ type Round struct {
 	// Opened: members' own accounts opened (0055); OpenRefused: requests
 	// answered without one (refused, failed).
 	Opened, OpenRefused int
+	// Told: members told of their money by SMS (0058); Untold: notices
+	// recorded without an accepted SMS (no phone, no sender, too late, refused).
+	Told, Untold int
 }
 
 type Config struct {
@@ -102,6 +106,9 @@ type Config struct {
 	Society string
 	// Opener: opens a member's sealed BVN (0055). nil: no account is opened.
 	Opener *seal.Opener
+	// SMS: tells members of their money (0058). nil: every notice is
+	// recorded no_sender.
+	SMS auth.SMS
 }
 
 type worker struct {
@@ -167,7 +174,11 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {
 		return r, fmt.Errorf("wallet: matching claims a race missed: %w", err)
 	}
-	return r, w.sweep(ctx, &r)
+	if err := w.sweep(ctx, &r); err != nil {
+		return r, err
+	}
+	// Last: the notices of whatever this tick paid or credited go out now.
+	return r, w.tellMoney(ctx, &r)
 }
 
 // RefreshBanks: VFD's list of banks (GET /bank), for a member choosing their

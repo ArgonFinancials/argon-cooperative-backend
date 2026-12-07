@@ -1,5 +1,5 @@
 # Run from the repo root:  python3 test/tier1/genwalletfake.py
-# Generates test/tier1/walletfake_test.go from internal/wallet/{wallet,inflow}.go,
+# Generates test/tier1/walletfake_test.go from internal/wallet/{wallet,inflow,open,notices}.go,
 # one named break at a time. Every break must apply exactly once, or it stops.
 import re
 
@@ -27,7 +27,10 @@ o_open = body('internal/wallet/open.go')
 for old, new in [('openingRow', 'refOpeningRow'), ('splitName(', 'refSplitName('), ('localPhone(', 'refLocalPhone('),
                  ('last4(', 'refLast4('), ('nzs(', 'refNzs('), ('refusalWords(', 'refRefusalWords('), ('sentence(', 'refSentence(')]:
     o_open = o_open.replace(old, new)
-src = w + '\n' + f + '\n' + o_open
+o_notices = body('internal/wallet/notices.go')
+for old, new in [('moneyNotice', 'refMoneyNotice'), ('moneyText(', 'refMoneyText('), ('naira(', 'refNaira('), ('nzs(', 'refNzs(')]:
+    o_notices = o_notices.replace(old, new)
+src = w + '\n' + f + '\n' + o_open + '\n' + o_notices
 src = src.replace('(w *worker)', '(w *refWallet)')
 src = re.sub(r'\bRound\b', 'wallet.Round', src)
 src = re.sub(r'\binflowNote\b', 'refInflowNote', src)
@@ -183,6 +186,17 @@ BREAKS = [
  ('unclear_as_refused',
   '\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}',
   '\t\tif w.brk == "unclear_as_refused" {\n\t\t\treturn w.said(ctx, r, o.id, "refused", ans.Code, "VFD refused")\n\t\t}\n\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}'),
+ ('notices_never_told', '\t// Last: the notices of whatever this tick paid or credited go out now.\n\treturn r, w.tellMoney(ctx, &r)',
+  '\tif w.brk == "notices_never_told" {\n\t\treturn r, nil\n\t}\n\treturn r, w.tellMoney(ctx, &r)'),
+ ('notices_told_twice', '\t\t WHERE NOT EXISTS (SELECT 1 FROM money_notice_sends x WHERE x.notice_id = n.id)\n',
+  '\t\t WHERE (NOT EXISTS (SELECT 1 FROM money_notice_sends x WHERE x.notice_id = n.id) OR $2)\n'),
+ ('notices_unknown_retried', '\t\toutcome, msgID, code := w.tellOne(ctx, n)\n',
+  '\t\toutcome, msgID, code := w.tellOne(ctx, n)\n\t\tif w.brk == "notices_unknown_retried" && outcome == string(auth.SendUnknown) {\n\t\t\tcontinue\n\t\t}\n'),
+ ('notices_late_sent', '\tcase n.late:\n', '\tcase n.late && w.brk != "notices_late_sent":\n'),
+ ('notices_no_sender_sent', '\tcase w.cfg.SMS == nil:\n\t\treturn "no_sender", "", ""', '\tcase w.cfg.SMS == nil:\n\t\tif w.brk == "notices_no_sender_sent" {\n\t\t\treturn "unknown", "", ""\n\t\t}\n\t\treturn "no_sender", "", ""'),
+ ('notices_wrong_account', '\t\t       coalesce((SELECT right(t.to_account, 4)', '\t\t       coalesce((SELECT right(CASE WHEN $3 THEN t.from_account ELSE t.to_account END, 4)'),
+ ('notices_amount_wrong', '\tsent, err := w.cfg.SMS.Send(ctx, n.phone, refMoneyText(n))',
+  '\tif w.brk == "notices_amount_wrong" {\n\t\tn.amount /= 10\n\t}\n\tsent, err := w.cfg.SMS.Send(ctx, n.phone, refMoneyText(n))'),
  ('rematch_skipped', '''	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {''',
   '''	if w.brk == "rematch_skipped" {
 		return r, w.sweep(ctx, &r)
@@ -192,6 +206,10 @@ BREAKS = [
 for name, o, n in BREAKS:
     assert src.count(o) == 1, (name, src.count(o), o[:70])
     src = src.replace(o, n)
+# The notices' query carries its two breaks' switches ($2, $3).
+o = " LIMIT 200`, w.cfg.Society)"
+assert src.count(o) == 1
+src = src.replace(o, ' LIMIT 200`, w.cfg.Society, w.brk == "notices_told_twice", w.brk == "notices_wrong_account")')
 
 # Query argument changes the breaks need.
 o = '''		 ORDER BY h.held_at`, w.cfg.Society)'''
@@ -245,6 +263,13 @@ hdr = '''//go:build tier1
 //	open_unrecorded             an account VFD opened recorded without its outcome
 //	refusal_as_failed           VFD's refusal recorded as an unclear answer
 //	unclear_as_refused          an unclear answer recorded as VFD's refusal
+//	notices_never_told          no member told of their money (0058)
+//	notices_told_twice          a notice sent again on every tick
+//	notices_unknown_retried     an unclear answer left unrecorded, so sent again
+//	notices_late_sent           a day-old notice sent anyway
+//	notices_no_sender_sent      with no sender, recorded as if it might have gone
+//	notices_wrong_account       a payout told as paid to the account it left
+//	notices_amount_wrong        a deposit told at the wrong amount
 package tier1
 
 import (
@@ -253,9 +278,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/argon/backend/internal/auth"
 	"github.com/argon/backend/internal/vfd"
 	"github.com/argon/backend/internal/wallet"
 	"github.com/jackc/pgx/v5"

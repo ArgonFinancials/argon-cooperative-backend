@@ -40,6 +40,13 @@
 //	open_unrecorded             an account VFD opened recorded without its outcome
 //	refusal_as_failed           VFD's refusal recorded as an unclear answer
 //	unclear_as_refused          an unclear answer recorded as VFD's refusal
+//	notices_never_told          no member told of their money (0058)
+//	notices_told_twice          a notice sent again on every tick
+//	notices_unknown_retried     an unclear answer left unrecorded, so sent again
+//	notices_late_sent           a day-old notice sent anyway
+//	notices_no_sender_sent      with no sender, recorded as if it might have gone
+//	notices_wrong_account       a payout told as paid to the account it left
+//	notices_amount_wrong        a deposit told at the wrong amount
 package tier1
 
 import (
@@ -48,9 +55,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/argon/backend/internal/auth"
 	"github.com/argon/backend/internal/vfd"
 	"github.com/argon/backend/internal/wallet"
 	"github.com/jackc/pgx/v5"
@@ -125,7 +134,13 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {
 		return r, fmt.Errorf("wallet: matching claims a race missed: %w", err)
 	}
-	return r, w.sweep(ctx, &r)
+	if err := w.sweep(ctx, &r); err != nil {
+		return r, err
+	}
+	if w.brk == "notices_never_told" {
+		return r, nil
+	}
+	return r, w.tellMoney(ctx, &r)
 }
 
 // RefreshBanks: VFD's list of banks (GET /bank), for a member choosing their
@@ -924,4 +939,104 @@ func refNzs(s string) any {
 		return nil
 	}
 	return s
+}
+
+
+type refMoneyNotice struct {
+	id, kind, phone, society, last4 string
+	amount                          int64
+	late                            bool
+}
+
+func (w *refWallet) tellMoney(ctx context.Context, r *wallet.Round) error {
+	rows, err := w.cfg.DB.Query(ctx, `
+		SELECT n.id::text, n.kind, n.amount_kobo, n.at < now() - interval '24 hours', m.phone, s.registered_name,
+		       coalesce((SELECT right(CASE WHEN $3 THEN t.from_account ELSE t.to_account END, 4) FROM vfd_transfer_outcomes o JOIN vfd_transfers t ON t.id = o.transfer_id
+		                  WHERE o.id = n.transfer_outcome_id), '')
+		  FROM money_notices n
+		  JOIN members m ON m.id = n.member_id
+		  JOIN societies s ON s.id = m.society_id
+		 WHERE (NOT EXISTS (SELECT 1 FROM money_notice_sends x WHERE x.notice_id = n.id) OR $2)
+		   AND ($1 = '' OR m.society_id::text = $1)
+		 ORDER BY n.at
+		 LIMIT 200`, w.cfg.Society, w.brk == "notices_told_twice", w.brk == "notices_wrong_account")
+	if err != nil {
+		return fmt.Errorf("wallet: reading the money notices to send: %w", err)
+	}
+	notices, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (refMoneyNotice, error) {
+		var n refMoneyNotice
+		return n, row.Scan(&n.id, &n.kind, &n.amount, &n.late, &n.phone, &n.society, &n.last4)
+	})
+	if err != nil {
+		return fmt.Errorf("wallet: reading the money notices to send: %w", err)
+	}
+	for _, n := range notices {
+		outcome, msgID, code := w.tellOne(ctx, n)
+		if w.brk == "notices_unknown_retried" && outcome == string(auth.SendUnknown) {
+			continue
+		}
+		if _, err := w.cfg.DB.Exec(ctx, `INSERT INTO money_notice_sends (notice_id, outcome, provider_message_id, provider_code) VALUES ($1, $2, $3, $4)`,
+			n.id, outcome, refNzs(msgID), refNzs(code)); err != nil {
+			return fmt.Errorf("wallet: recording what came of money notice %s (%s): %w", n.id, outcome, err)
+		}
+		if outcome == string(auth.SendAccepted) {
+			r.Told++
+		} else {
+			r.Untold++
+			w.log.WarnContext(ctx, "a member was not told of their money by SMS", "notice", n.id, "outcome", outcome)
+		}
+	}
+	return nil
+}
+
+// tellOne: the SMS for one notice, and what came of it.
+func (w *refWallet) tellOne(ctx context.Context, n refMoneyNotice) (outcome, msgID, code string) {
+	switch {
+	case n.late && w.brk != "notices_late_sent":
+		return "too_late", "", ""
+	case w.cfg.SMS == nil:
+		if w.brk == "notices_no_sender_sent" {
+			return "unknown", "", ""
+		}
+		return "no_sender", "", ""
+	}
+	if w.brk == "notices_amount_wrong" {
+		n.amount /= 10
+	}
+	sent, err := w.cfg.SMS.Send(ctx, n.phone, refMoneyText(n))
+	switch {
+	case errors.Is(err, auth.ErrSMSUnavailable):
+		return "no_sender", "", ""
+	case sent.Outcome == "":
+		return string(auth.SendUnknown), "", ""
+	case sent.Outcome == auth.SendAccepted && sent.MessageID != "":
+		return string(auth.SendAccepted), sent.MessageID, ""
+	case sent.Outcome == auth.SendAccepted:
+		return string(auth.SendUnknown), "", "" // accepted with no id to quote: not known
+	case sent.Outcome == auth.SendRefused:
+		return string(auth.SendRefused), "", sent.ProviderCode
+	}
+	return string(sent.Outcome), "", ""
+}
+
+// moneyText: the SMS. Plain ASCII ("NGN", not the naira sign): one SMS part,
+// not a Unicode one at less than half the length.
+func refMoneyText(n refMoneyNotice) string {
+	if n.kind == "money_out" {
+		return fmt.Sprintf("Argon: %s from %s has been paid to your bank account ending %s.", refNaira(n.amount), n.society, n.last4)
+	}
+	return fmt.Sprintf("Argon: %s is now in your savings at %s.", refNaira(n.amount), n.society)
+}
+
+// naira: kobo as "NGN 1,234,567.89".
+func refNaira(kobo int64) string {
+	whole := strconv.FormatInt(kobo/100, 10)
+	var b strings.Builder
+	for i, c := range whole {
+		if i > 0 && (len(whole)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	return fmt.Sprintf("NGN %s.%02d", b.String(), kobo%100)
 }
