@@ -579,5 +579,18 @@ BEGIN
   END IF;
 END $$;
 
+-- 0061: A MEMBER APPLIES, ASKS GUARANTORS, AND REPAYS EARLY. The app writes
+-- the application's act on the loan and the guarantors it asks (their
+-- columns, never their times); the database checks both. An early repayment
+-- is posted by loan_prepay (SECURITY DEFINER), never by the app's own lines.
+DO $$
+BEGIN
+  IF to_regclass('public.loan_guarantor_asks') IS NOT NULL THEN
+    GRANT INSERT (act_id) ON loans TO argon_app;
+    GRANT SELECT, INSERT (loan_id, member_id) ON loan_guarantor_asks TO argon_app;
+    GRANT EXECUTE ON FUNCTION loan_prepay(uuid, uuid, bigint) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

@@ -333,7 +333,8 @@ components:
              member_status, member_bank_account, bank_name_confirmation, dispute_correction,
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
-             society_founding, founding_officer, society_setting, member_vfd_account, device_revocation]
+             society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
+             loan_application, loan_prepayment]
 
     ProposePeriodClose:
       type: object
