@@ -61,7 +61,10 @@ components:
             pin_changed: detail by_you or reset_by_your_society. device_removed: they removed one of their devices.
         at: { type: string, format: date-time }
         societyName: { type: string, nullable: true }
-        amountKobo: { type: integer, format: int64, nullable: true }
+        amountKobo:
+          nullable: true
+          description: "The amount, when the notification has one (LEDGER_CONTRACT §0, a decimal kobo string)."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         detail: { type: string, nullable: true }
     MarkNotificationsSeen:
       type: object

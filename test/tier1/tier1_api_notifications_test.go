@@ -11,6 +11,7 @@ package tier1
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ type notifOut struct {
 	Kind        string  `json:"kind"`
 	At          string  `json:"at"`
 	SocietyName *string `json:"societyName"`
-	AmountKobo  *int64  `json:"amountKobo"`
+	AmountKobo  *string `json:"amountKobo"`
 	Detail      *string `json:"detail"`
 }
 
@@ -86,10 +87,10 @@ func TestApiNotifications01_TheirMoneyAndNoOneElses(t *testing.T) {
 	for _, n := range l.Items {
 		got[n.Id] = n
 	}
-	if n, ok := got[in]; !ok || n.Kind != "money_in" || n.AmountKobo == nil || *n.AmountKobo != 300000 || n.SocietyName == nil || *n.SocietyName != societyName(t, cw.c.s.id) {
+	if n, ok := got[in]; !ok || n.Kind != "money_in" || n.AmountKobo == nil || *n.AmountKobo != "300000" || n.SocietyName == nil || *n.SocietyName != societyName(t, cw.c.s.id) {
 		t.Fatalf("NOT LISTED — the deposit: %+v; want money_in, 300000 kobo, their society", n)
 	}
-	if n, ok := got[out]; !ok || n.Kind != "money_out" || n.AmountKobo == nil || *n.AmountKobo != payKobo {
+	if n, ok := got[out]; !ok || n.Kind != "money_out" || n.AmountKobo == nil || *n.AmountKobo != strconv.FormatInt(payKobo, 10) {
 		t.Fatalf("NOT LISTED — the withdrawal paid: %+v; want money_out, %d kobo", n, payKobo)
 	}
 	signed := ofKind(l, "withdrawal_signed")
@@ -138,7 +139,7 @@ func TestApiNotifications03_AWithdrawalVFDDidNotPay(t *testing.T) {
 	o, err := vfdOutcome(transfer, "failed", vfdFailEvidence(t, transfer))
 	fixture(t, err, "the withdrawal failed")
 	l := w.notifications(t, signIn(t, vw.borrower))
-	if n := ofKind(l, "withdrawal_failed"); len(n) != 1 || n[0].Id != o || n[0].AmountKobo == nil || *n[0].AmountKobo != payKobo {
+	if n := ofKind(l, "withdrawal_failed"); len(n) != 1 || n[0].Id != o || n[0].AmountKobo == nil || *n[0].AmountKobo != strconv.FormatInt(payKobo, 10) {
 		t.Fatalf("NOT LISTED — the withdrawal VFD did not pay: %+v; want withdrawal_failed, %d kobo", n, payKobo)
 	}
 }

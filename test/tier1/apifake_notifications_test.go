@@ -76,7 +76,7 @@ func (f *fakeAPI) ListOwnNotifications(ctx context.Context, _ api.ListOwnNotific
 	if err != nil {
 		return nil, err
 	}
-	rows, err := f.db.Query(ctx, f.notificationFeed()+` SELECT id, kind, at, society, amount, detail FROM feed ORDER BY at DESC, id LIMIT 50`, caller)
+	rows, err := f.db.Query(ctx, f.notificationFeed()+` SELECT id, kind, at, society, amount::text, detail FROM feed ORDER BY at DESC, id LIMIT 50`, caller)
 	if err != nil {
 		return nil, err
 	}

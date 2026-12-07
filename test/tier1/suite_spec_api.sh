@@ -25,4 +25,6 @@ declare -gA SVC_TARGET_OF=(
   [built_flag_flipped]='TestApiSpec02_EveryOperationSaysWhetherItIsBuiltAndIsRight'
   [not_built_answer_kept]='TestApiSpec02_EveryOperationSaysWhetherItIsBuiltAndIsRight'
   [built_without_handler]='TestApiSpec02_EveryOperationSaysWhetherItIsBuiltAndIsRight'
+  # An amount written as a JSON number (2026-12-07, Notification.amountKobo).
+  [spec_amount_number]='TestApiSpec03_EveryAmountIsAKoboString'
 )

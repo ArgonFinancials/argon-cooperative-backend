@@ -52,7 +52,7 @@ func (s *server) ListOwnNotifications(ctx context.Context, _ ListOwnNotification
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, notificationFeed+` SELECT id, kind, at, society, amount, detail FROM feed ORDER BY at DESC, id LIMIT 50`, caller)
+	rows, err := s.db.Query(ctx, notificationFeed+` SELECT id, kind, at, society, amount::text, detail FROM feed ORDER BY at DESC, id LIMIT 50`, caller)
 	if err != nil {
 		return nil, err
 	}
