@@ -26,6 +26,7 @@
 //	loans_reason_count_only          the arrears reason is a bare count ("1 missed")
 //	loans_paid_ignored               arrears = everything due, payments ignored
 //	loans_asof_optional              a missing asOf means today (wrapper, apifake_test.go)
+//	loans_no_interest                the loan's interest and what was repaid of it read as nothing (0059)
 //
 // Breaks — the conditions:
 //
@@ -125,9 +126,9 @@ func (f *fakeAPI) loansRefusal(what string) api.Problem {
 // ---- the position ----------------------------------------------------------------
 
 type fakeInst struct {
-	n           int
-	due         time.Time
-	amount, got int64
+	n                     int
+	due                   time.Time
+	amount, interest, got int64
 }
 
 func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Time) (api.LoanPosition, error) {
@@ -137,12 +138,13 @@ func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Tim
 		principal                 int64
 		term                      int
 		prepay                    bool
+		interestTotal             int64
 		agreed                    time.Time
 	)
 	err := f.db.QueryRow(ctx, `SELECT l.id::text, l.society_id::text, l.member_id::text, p.code, p.name, l.principal_kobo,
-		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment
+		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id)
 		  FROM loans l JOIN loan_products p ON p.id = l.product_id WHERE l.id = $1`, loanID).
-		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &agreed, &prepay)
+		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &agreed, &prepay, &p.InterestRateBp, &interestTotal)
 	if err != nil {
 		return p, err
 	}
@@ -169,6 +171,14 @@ func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Tim
 	f.db.QueryRow(ctx, `SELECT e.value_date FROM ledger_entries e WHERE e.loan_id = $1 AND e.kind = 'loan_disbursement' AND `+inDate,
 		lid, day).Scan(&disbursed)
 	p.DisbursedOn = dateOf(disbursed)
+	var interestPaid int64
+	f.db.QueryRow(ctx, `SELECT -coalesce(sum(l.amount_kobo), 0) FROM ledger_lines l
+		JOIN ledger_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+		WHERE e.loan_id = $1 AND e.kind = 'loan_repayment' AND a.role = 'loan_interest_income' AND `+inDate, lid, day).Scan(&interestPaid)
+	if f.brk == "loans_no_interest" {
+		interestTotal, interestPaid = 0, 0
+	}
+	p.InterestKobo, p.InterestPaidKobo = api.Magnitude(strconv.FormatInt(interestTotal, 10)), api.Magnitude(strconv.FormatInt(interestPaid, 10))
 	var outstanding, paid int64
 	f.db.QueryRow(ctx, `SELECT coalesce(sum(l.amount_kobo), 0),
 		       coalesce(-sum(l.amount_kobo) FILTER (WHERE e.kind = 'loan_repayment'), 0)
@@ -176,14 +186,14 @@ func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Tim
 		 WHERE e.loan_id = $1 AND a.role = 'member_loan' AND `+inDate, lid, day).Scan(&outstanding, &paid)
 
 	// The schedule, allocated oldest first.
-	rows, err := f.db.Query(ctx, `SELECT n, due_on, amount_kobo FROM loan_instalments WHERE loan_id = $1 ORDER BY n`, lid)
+	rows, err := f.db.Query(ctx, `SELECT n, due_on, amount_kobo, interest_kobo FROM loan_instalments WHERE loan_id = $1 ORDER BY n`, lid)
 	if err != nil {
 		return p, err
 	}
 	var insts []fakeInst
 	for rows.Next() {
 		var in fakeInst
-		if err := rows.Scan(&in.n, &in.due, &in.amount); err != nil {
+		if err := rows.Scan(&in.n, &in.due, &in.amount, &in.interest); err != nil {
 			rows.Close()
 			return p, err
 		}
@@ -229,7 +239,7 @@ func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Tim
 		}
 		lastDue = in.due
 		p.Instalments = append(p.Instalments, api.LoanInstalmentPosition{N: in.n, DueOn: openapi_types.Date{Time: in.due},
-			AmountKobo: api.Magnitude(strconv.FormatInt(in.amount, 10)), PaidKobo: api.Magnitude(strconv.FormatInt(in.got, 10)),
+			AmountKobo: api.Magnitude(strconv.FormatInt(in.amount, 10)), InterestKobo: api.Magnitude(strconv.FormatInt(in.interest, 10)), PaidKobo: api.Magnitude(strconv.FormatInt(in.got, 10)),
 			State: api.LoanInstalmentPositionState(state)})
 	}
 	if f.brk == "loans_outstanding_from_schedule" && disbursed != nil {

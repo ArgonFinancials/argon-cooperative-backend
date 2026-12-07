@@ -52,9 +52,9 @@ func plural(n int, one, many string) string {
 func magnitudeOf(v int64) Magnitude { return Magnitude(strconv.FormatInt(v, 10)) }
 
 type instalment struct {
-	n           int
-	due         time.Time
-	amount, got int64
+	n                     int
+	due                   time.Time
+	amount, interest, got int64
 }
 
 // loanPosition derives one loan's position as at asOf.
@@ -65,11 +65,12 @@ func (s *server) loanPosition(ctx context.Context, loanID string, asOf time.Time
 		principal     int64
 		term          int
 		prepay        bool
+		interest      int64
 	)
 	if err := s.db.QueryRow(ctx, `SELECT l.id::text, l.society_id::text, l.member_id::text, p.code, p.name, l.principal_kobo,
-		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment
+		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id)
 		  FROM loans l JOIN loan_products p ON p.id = l.product_id WHERE l.id = $1`, loanID).
-		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &p.AgreedAt, &prepay); err != nil {
+		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &p.AgreedAt, &prepay, &p.InterestRateBp, &interest); err != nil {
 		return p, err
 	}
 	day := asOf.Format("2006-01-02")
@@ -96,6 +97,15 @@ func (s *server) loanPosition(ctx context.Context, loanID string, asOf time.Time
 		return p, err
 	}
 	p.DisbursedOn = dateOf(disbursed)
+	// Interest repaid (0059): the loan's repayment lines on 4101, by value date.
+	var interestPaid int64
+	if err := s.db.QueryRow(ctx, `SELECT -coalesce(sum(l.amount_kobo), 0) FROM ledger_lines l
+		JOIN ledger_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+		WHERE e.loan_id = $1 AND e.kind = 'loan_repayment' AND a.role = 'loan_interest_income' AND e.value_date <= $2::date`,
+		lid, day).Scan(&interestPaid); err != nil {
+		return p, err
+	}
+	p.InterestKobo, p.InterestPaidKobo = magnitudeOf(interest), magnitudeOf(interestPaid)
 	var outstanding, paid int64
 	if err := s.db.QueryRow(ctx, `SELECT coalesce(sum(l.amount_kobo), 0),
 		       coalesce(-sum(l.amount_kobo) FILTER (WHERE e.kind = 'loan_repayment'), 0)
@@ -106,14 +116,14 @@ func (s *server) loanPosition(ctx context.Context, loanID string, asOf time.Time
 	}
 
 	// The schedule, repayments allocated oldest first.
-	rows, err := s.db.Query(ctx, `SELECT n, due_on, amount_kobo FROM loan_instalments WHERE loan_id = $1 ORDER BY n`, lid)
+	rows, err := s.db.Query(ctx, `SELECT n, due_on, amount_kobo, interest_kobo FROM loan_instalments WHERE loan_id = $1 ORDER BY n`, lid)
 	if err != nil {
 		return p, err
 	}
 	var insts []instalment
 	for rows.Next() {
 		var in instalment
-		if err := rows.Scan(&in.n, &in.due, &in.amount); err != nil {
+		if err := rows.Scan(&in.n, &in.due, &in.amount, &in.interest); err != nil {
 			rows.Close()
 			return p, err
 		}
@@ -155,7 +165,7 @@ func (s *server) loanPosition(ctx context.Context, loanID string, asOf time.Time
 		}
 		lastDue = in.due
 		p.Instalments = append(p.Instalments, LoanInstalmentPosition{N: in.n, DueOn: openapi_types.Date{Time: in.due},
-			AmountKobo: magnitudeOf(in.amount), PaidKobo: magnitudeOf(in.got), State: LoanInstalmentPositionState(state)})
+			AmountKobo: magnitudeOf(in.amount), InterestKobo: magnitudeOf(in.interest), PaidKobo: magnitudeOf(in.got), State: LoanInstalmentPositionState(state)})
 	}
 	arrears := max(due-paid, 0)
 	p.OutstandingKobo = Kobo(strconv.FormatInt(outstanding, 10))

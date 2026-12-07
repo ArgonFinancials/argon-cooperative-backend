@@ -1660,12 +1660,17 @@ components:
 
     LoanInstalmentPosition:
       type: object
-      required: [n, dueOn, amountKobo, paidKobo, state]
-      description: Repayments are allocated to the OLDEST instalment first.
+      required: [n, dueOn, amountKobo, interestKobo, paidKobo, state]
+      description: |
+        Repayments are allocated to the OLDEST instalment first. amountKobo and
+        paidKobo are PRINCIPAL (what the ledger's member_loan holds); the
+        interest the instalment carries is beside it (0059): what the member
+        pays on it is amountKobo + interestKobo.
       properties:
         n: { type: integer }
         dueOn: { type: string, format: date }
         amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        interestKobo: { $ref: '#/components/schemas/Magnitude' }
         paidKobo: { $ref: '#/components/schemas/Magnitude' }
         state:
           type: string
@@ -1676,9 +1681,19 @@ components:
       type: object
       required: [loanId, societyId, memberId, productCode, productName, principalKobo, termMonths, purpose,
                  agreedAt, asOf, approvalStatus, disbursedOn, outstandingKobo, dueToDateKobo, paidToDateKobo,
-                 arrearsKobo, missedInstalments, daysInArrears, condition, disagreement, reason, instalments]
+                 arrearsKobo, missedInstalments, daysInArrears, condition, disagreement, reason, instalments,
+                 interestRateBp, interestKobo, interestPaidKobo]
       properties:
         loanId: { type: string, format: uuid }
+        interestRateBp:
+          type: integer
+          description: "The loan's flat rate in basis points, on the principal for the whole loan (0059): 1000 is 10%."
+        interestKobo:
+          description: "The loan's whole interest: floor(principal x rate / 10000)."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        interestPaidKobo:
+          description: "Interest repaid, from the ledger (4101 lines of the loan's repayments, value date on or before asOf)."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         societyId: { type: string, format: uuid }
         memberId: { type: string, format: uuid }
         productCode: { type: string }
@@ -1723,6 +1738,72 @@ components:
         instalments:
           type: array
           items: { $ref: '#/components/schemas/LoanInstalmentPosition' }
+
+    LoanProduct:
+      type: object
+      required: [id, code, name, maxTermMonths, guarantorsRequired, savingsMultiplePct, interestRateBp, allowsPrepayment]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        maxTermMonths: { type: integer }
+        guarantorsRequired: { type: integer }
+        savingsMultiplePct: { type: integer, description: "300 is 3x savings." }
+        interestRateBp: { type: integer, description: "Flat on the principal for the whole loan: 1000 is 10%." }
+        allowsPrepayment: { type: boolean }
+
+    LoanProductList:
+      type: object
+      required: [products]
+      properties:
+        products: { type: array, items: { $ref: '#/components/schemas/LoanProduct' } }
+
+    LoanApplication:
+      type: object
+      required: [productId, principalKobo, termMonths, purpose, guarantorMemberIds, pinProofId]
+      properties:
+        productId: { type: string, format: uuid }
+        principalKobo: { $ref: '#/components/schemas/Magnitude' }
+        termMonths: { type: integer, minimum: 1 }
+        purpose: { type: string, minLength: 1, maxLength: 200 }
+        guarantorMemberIds:
+          type: array
+          description: The members asked to guarantee it, at least as many as the product needs.
+          items: { type: string, format: uuid }
+        pinProofId: { type: string, format: uuid, description: "A proof for loan_application." }
+
+    GuaranteeRequest:
+      type: object
+      required: [loanId, societyId, borrowerName, productName, principalKobo, termMonths, purpose, askedAt, guaranteed]
+      properties:
+        loanId: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        borrowerName: { type: string }
+        productName: { type: string }
+        principalKobo: { $ref: '#/components/schemas/Magnitude' }
+        termMonths: { type: integer }
+        purpose: { type: string }
+        askedAt: { type: string, format: date-time }
+        guaranteed: { type: boolean, description: "The caller has guaranteed it (and not withdrawn)." }
+
+    GuaranteeRequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests: { type: array, items: { $ref: '#/components/schemas/GuaranteeRequest' } }
+
+    PinProofOnly:
+      type: object
+      required: [pinProofId]
+      properties:
+        pinProofId: { type: string, format: uuid }
+
+    LoanRepayment:
+      type: object
+      required: [amountKobo, pinProofId]
+      properties:
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        pinProofId: { type: string, format: uuid, description: "A proof for loan_prepayment." }
 
     LoanBook:
       type: object
@@ -3845,6 +3926,173 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /societies/{societyId}/loan-products:
+    get:
+      operationId: listLoanProducts
+      x-argon-built: true
+      summary: The society's loan products (its members and officers)
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK, ordered by code.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanProductList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller has no member record or post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/loan-applications:
+    post:
+      operationId: applyForLoan
+      x-argon-built: true
+      summary: The caller applies for a loan in a society they are a member of, on their own PIN step-up
+      description: |
+        The server writes the agreement and its schedule (0061): monthly from a
+        month after today (Lagos), the principal in equal parts (the last takes
+        the remainder), the interest in proportion (0059). The application is
+        also the borrower's consent to instalments being taken from savings on
+        their due dates (0060). The guarantors asked are told in their own list.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoanApplication' } } }
+      responses:
+        '201':
+          description: Applied. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (no valid proof for loan_application, the caller's own, unspent)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such society, or one the caller is not a member of; no such product in it."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: loan_within_savings_multiple, loan_term_within_product, loan_asks_enough, loan_ask_of_member, loan_borrower_in_society; the message says why."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /me/guarantee-requests:
+    get:
+      operationId: listOwnGuaranteeRequests
+      x-argon-built: true
+      summary: Loans whose applications asked the caller to guarantee them, newest first
+      security: [{ session: [] }]
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/GuaranteeRequestList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /loans/{loanId}/guarantees:
+    post:
+      operationId: guaranteeLoan
+      x-argon-built: true
+      summary: The caller guarantees a loan whose application asked them, on their own PIN step-up
+      security: [{ session: [] }]
+      parameters:
+        - { name: loanId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PinProofOnly' } } }
+      responses:
+        '204':
+          description: Guaranteed.
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (no valid proof for guarantee, the caller's own, unspent)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such loan, or one whose application did not ask the caller.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: "guaranteed_already."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code (signatory_not_guarantor, guarantor_member_of_society)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /loans/{loanId}/disbursement-request:
+    post:
+      operationId: requestLoanDisbursement
+      x-argon-built: true
+      summary: The borrower sends their guaranteed loan to the signatories
+      description: |
+        Raises the loan_disbursement request, the borrower recorded as its
+        raiser (they never sign it: 0009, 0047), at the society's withdrawal
+        quorum and window. Its step-up was the application's.
+      security: [{ session: [] }]
+      parameters:
+        - { name: loanId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '201':
+          description: Raised. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such loan, or not the caller's.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: "requested_already (a request awaiting or approved exists)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "loan_guarantors_met (not yet guaranteed by as many as it needs); not_configured (the society's quorum or window is not set)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /loans/{loanId}/repayments:
+    post:
+      operationId: repayLoanFromSavings
+      x-argon-built: true
+      summary: The borrower repays from their savings, on their own PIN step-up
+      description: |
+        loan_prepay (0061): within what they may withdraw, never beyond what
+        the loan owes, and on a product that forbids early repayment never more
+        than is due and unpaid. Split in the loan's ratio (0059).
+      security: [{ session: [] }]
+      parameters:
+        - { name: loanId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoanRepayment' } } }
+      responses:
+        '201':
+          description: Repaid. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (no valid proof for loan_prepayment, the caller's own, unspent)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such loan, or not the caller's.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: prepay_positive, prepay_within_owed, prepay_within_withdrawable, prepay_not_ahead_of_terms, account_floor_unset, loan_repaid_after_disbursement, loan_written_off; the message carries the figures."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/loans:
     get:
