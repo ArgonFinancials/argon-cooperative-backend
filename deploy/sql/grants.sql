@@ -84,8 +84,9 @@ GRANT INSERT (id, request_id, member_id, user_id, post_at_rejection, reason, not
   ON approval_rejections TO argon_app;
 
 -- Loans (0008). A product's terms are configuration the society may change
--- (agreed loans keep their snapshot); the rate is not in the list: it is
--- refused above zero until a method is agreed, and opened when it is. An
+-- (agreed loans keep their snapshot); the rate is not in the list: since
+-- 0059 it is money, and changes to it wait for the signatories' attributed
+-- act (staff at setup, signatories after; decided 2026-12-07). An
 -- agreement, its schedule and every guarantee are append-only, and their
 -- server facts (agreed_at, agreed_xid, at) are not in the INSERT lists.
 GRANT SELECT, INSERT ON loan_products TO argon_app;

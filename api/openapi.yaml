@@ -1369,7 +1369,7 @@ components:
       description: What an account IS, independent of its society-specific code (0004).
       enum: [member_savings, member_wallet, member_loan, bank, charges_partner,
              charges_margin, migration_control, general, loan_loss, loan_recovery_income,
-             charges_vat, statutory_levy_payable]
+             charges_vat, statutory_levy_payable, loan_interest_income]
 
     Account:
       type: object

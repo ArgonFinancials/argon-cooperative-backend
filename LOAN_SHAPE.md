@@ -54,6 +54,8 @@ frontend's `Loan.outstandingKobo` becomes a derived read.
   **derived** from these events and the ledger. "Arrears" in particular is a
   condition of an active loan, not a state (§5).
 
+**Decided 2026-12-07 (0059): interest is a flat rate, split in proportion.** The user: ₦100,000 at 10% over 10 months is ₦11,000 a month, ₦1,000 of it interest, always. The rate is the product's, flat on the principal for the whole loan; each instalment carries its share beside its principal, and each repayment credits principal and interest income (4101) in the loan's ratio (LEDGER_CONTRACT, 0059). Penalties: still none. What follows is the decision as it stood before.
+
 **Decision: interest and penalties.** *Owner: the society, with the Tier 1
 accountant and Commercial (being chased).* Neither is in the PRD, and the
 frontend shows no rate on purpose ("a figure an officer will quote to a
@@ -244,7 +246,7 @@ written-off loan.
 
 | Decision | Owner |
 |---|---|
-| Interest and penalties: none until set | Society, Tier 1 accountant, Commercial |
+| ~~Interest: none until set~~ | **Decided 2026-12-07: flat rate, split in proportion** (0059). Penalties: none until set |
 | Charges on loan movements | Commercial |
 | In-kind disbursement account | Tier 1 accountant |
 | Guarantor liability; are their savings locked | Society bye-laws, Legal |

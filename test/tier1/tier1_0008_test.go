@@ -283,15 +283,9 @@ func (w *lworld) repay(loan string, kobo int64) (string, error) {
 // THE AGREEMENT: terms are the product's, snapshotted; the record never changes
 // =============================================================================
 
-// A rate is configuration, but a rate with no agreed method is invented policy.
-// One basis point: the smallest rate there is, so no "small rates are fine"
-// threshold can let it through.
-func TestLoan1_ProductRateIsZeroUntilAMethodIsAgreed(t *testing.T) {
-	s := newChart(t).s
-	refused(t, one(`INSERT INTO loan_products (society_id, code, name, max_term_months, guarantors_required, savings_multiple_pct,
-		interest_rate_bp, allows_prepayment) VALUES ($1, 'rated', 'Rated', 12, 2, 300, 1, true)`, s.id),
-		"a product carrying even one basis point of interest before any society has agreed how interest is applied", refusedAs("interest_method_undecided"))
-}
+// TestLoan1 (a product's rate refused above zero, interest_method_undecided)
+// is retired: 0059 replaced that refusal with the method the user agreed,
+// 2026-12-07, and suite 0059 holds the rate's rules now.
 
 func TestLoan2_LoanCarriesItsProductsTerms(t *testing.T) {
 	w := newLoanWorld(t)

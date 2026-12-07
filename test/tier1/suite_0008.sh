@@ -18,9 +18,10 @@ declare -gA SVC_TARGET_OF=()
 # was red only for those rules (mutate.sh: RED FOR ANOTHER RULE), which claimed
 # a proof we do not have. If either of those two rules ever moves or narrows,
 # this becomes reachable again: give it a mutant back and a test that reaches it.
+# m_rate_small_allowed and TestLoan1 are retired: 0059 replaced
+# interest_method_undecided with the flat method (suite 0059).
 declare -gA TARGET_OF=(
   [M0]='TestLoan[0-9]'
-  [m_rate_small_allowed]='TestLoan1_ProductRateIsZeroUntilAMethodIsAgreed'
   [m_snapshot_without_guarantors]='TestLoan2_LoanCarriesItsProductsTerms'
   [m_term_read_as_half_years]='TestLoan3_TermWithinTheProductsMaximum'
   [m_multiple_plus_savings]='TestLoan4_PrincipalWithinTheSavingsMultiple'
