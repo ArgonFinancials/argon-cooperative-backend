@@ -60,4 +60,12 @@
 # (0057 only adds). Its session: the card end to end against the dev API at
 # 121277d with a stand-in for VFD deciding each answer (opened, refused,
 # failed, needs consent).
-9dc962973294f1aac5efe88df97efd8a7489f65a
+# df14854: on 9dc9629, the member changes their own PIN (PUT /me/pin) and
+# sees and removes their devices (GET /me/devices, POST .../revocation, 0057);
+# Home shows one account to pay into (the society's card hidden once their own
+# is opened); a service worker fix (a page-scope change no longer deletes the
+# API's saved answers). Vendored spec identical to cf50445's (read
+# 2026-12-07). Its session: the PIN change (422, 204, sign-in on the new PIN,
+# changed back) and a device removed through the screen (204, listed as
+# removed, this session still signed in) against the dev API at cf50445.
+df1485478da535041ddf504d15afc7c1c4a07c0f
