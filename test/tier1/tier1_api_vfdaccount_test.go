@@ -172,18 +172,19 @@ func TestApiVfdAccount03_OneRequestAtATime(t *testing.T) {
 // with the account number.
 func TestApiVfdAccount04_TheReadSaysWhatTheWalletRecorded(t *testing.T) {
 	w := newMoneyAPI(t)
+	bvn := freshBVN() // the drill runs this on the live data (2026-12-06)
 	user, mem := vfdMember(t, w.mworld, "active")
 	if got := w.vfdAccount(t, user, mem); got.State != "none" {
 		t.Fatalf("WRONG STATE — %+v before any request; want none", got)
 	}
-	vfdFrom(t, w.vfdAsk(t, w.srv, user, mem, testBVN, "1990-04-12", ""), http.StatusAccepted, "the first request")
+	vfdFrom(t, w.vfdAsk(t, w.srv, user, mem, bvn, "1990-04-12", ""), http.StatusAccepted, "the first request")
 	fixture(t, walletSays(openingID(t, mem), "refused"), "the wallet's refusal")
 	got := w.vfdAccount(t, user, mem)
 	if got.State != "refused" || got.Detail == nil || *got.Detail != "the date of birth does not match" || got.DecidedAt == nil {
 		t.Fatalf("WRONG STATE — %+v; want refused, in the wallet's words, with when", got)
 	}
-	vfdFrom(t, w.vfdAsk(t, w.srv, user, mem, testBVN, "1990-05-12", ""), http.StatusAccepted, "asking again after a refusal")
-	fixture(t, walletOpens(w.c.s.id, mem, openingID(t, mem), testBVN), "the wallet opening the account")
+	vfdFrom(t, w.vfdAsk(t, w.srv, user, mem, bvn, "1990-05-12", ""), http.StatusAccepted, "asking again after a refusal")
+	fixture(t, walletOpens(w.c.s.id, mem, openingID(t, mem), bvn), "the wallet opening the account")
 	got = w.vfdAccount(t, user, mem)
 	var number string
 	fixture(t, db.QueryRow(bg(), `SELECT account_number FROM vfd_accounts WHERE member_id = $1`, mem).Scan(&number), "the account")

@@ -175,7 +175,7 @@ func TestOpening05_OneWaitingAtATime(t *testing.T) {
 
 func TestOpening06_NoneOnceTheyHaveTheirOwn(t *testing.T) {
 	w := newOpenWorld(t)
-	fixture(t, walletOpens(w.c.s.id, w.member, mustAsk(t, w), "22212345678"), "the account opened")
+	fixture(t, walletOpens(w.c.s.id, w.member, mustAsk(t, w), freshBVN()), "the account opened")
 	_, err := askOpen(t, ask{actor: w.user, member: w.member})
 	refused(t, err, "a request from a member who has their own account", refusedAs("opening_has_account"))
 }
@@ -196,7 +196,7 @@ func TestOpening08_TheSealedCopyIsEmptiedAtTheOutcome(t *testing.T) {
 			t.Fatalf("FIXTURE — the request has no sealed copy before its outcome")
 		}
 		if result == "opened" {
-			fixture(t, walletOpens(w.c.s.id, w.member, id, fmt.Sprintf("222%08d", seq.Add(1))), "the account opened")
+			fixture(t, walletOpens(w.c.s.id, w.member, id, freshBVN()), "the account opened")
 		} else {
 			fixture(t, walletSays(id, result), "VFD's answer")
 		}
@@ -233,7 +233,7 @@ func TestOpening11_AnAccountOpenedHereRestsOnTheirRequest(t *testing.T) {
 
 func TestOpening12_OneBVNOpensOneAccount(t *testing.T) {
 	w := newOpenWorld(t)
-	bvn := fmt.Sprintf("223%08d", seq.Add(1))
+	bvn := freshBVN()
 	fixture(t, walletOpens(w.c.s.id, w.member, mustAsk(t, w), bvn), "the first account")
 	user, member := openingMember(t, w.vworld, "active")
 	id, err := askOpen(t, ask{actor: user, member: member})
@@ -245,7 +245,7 @@ func TestOpening_Control_AMemberOpensTheirAccount(t *testing.T) {
 	w := newOpenWorld(t)
 	id, err := askOpen(t, ask{actor: w.user, member: w.member})
 	accepted(t, err, "the member asks for their own account")
-	accepted(t, walletOpens(w.c.s.id, w.member, id, fmt.Sprintf("224%08d", seq.Add(1))), "the wallet records the account opened")
+	accepted(t, walletOpens(w.c.s.id, w.member, id, freshBVN()), "the wallet records the account opened")
 	var state, number string
 	fixture(t, db.QueryRow(bg(), `SELECT state, coalesce(account_number, '') FROM member_account_openings WHERE id = $1`, id).Scan(&state, &number), "the request read back")
 	if state != "opened" || number == "" {

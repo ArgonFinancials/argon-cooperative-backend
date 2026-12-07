@@ -68,4 +68,10 @@
 # 2026-12-07). Its session: the PIN change (422, 204, sign-in on the new PIN,
 # changed back) and a device removed through the screen (204, listed as
 # removed, this session still signed in) against the dev API at cf50445.
-df1485478da535041ddf504d15afc7c1c4a07c0f
+# 280fbc2: on 7482fc5 (on df14854), what a member owes on a loan includes its
+# interest (0059: instalment = amountKobo + interestKobo; still to repay =
+# outstanding + interest less interest paid; partial or numeric fields
+# refused), vendored spec and LEDGER_CONTRACT from b9c23c8; then the bell, a
+# member's notifications with an unread dot (0058). Its session: gate 30/30;
+# the bell against the dev API at bd6562f (34 unread, opened, the dot gone).
+280fbc2ac333ab3708b088a6391956242df1236b

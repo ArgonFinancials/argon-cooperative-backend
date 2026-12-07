@@ -9,6 +9,7 @@
 package tier1
 
 import (
+	"math/rand/v2"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,8 +20,11 @@ import (
 
 const openPath = "/client/tier/individual"
 
-// freshBVN: a BVN no other test has opened an account on (one BVN, one account, across the run).
-func freshBVN() string { return fmt.Sprintf("222%08d", seq.Add(1)%100000000) }
+// freshBVN: a BVN no other test, and no one in the data, has opened an account
+// on (opening_bvn_once). Random, not counted: the restore drill runs these
+// suites on a copy of the live data, where a fixed test BVN had already opened
+// an account (the drill of 2026-12-06 failed on "22212345678").
+func freshBVN() string { return fmt.Sprintf("2%010d", rand.Int64N(10000000000)) }
 
 // openReady: a member of the wallet world with their request waiting, sealed
 // with the wallet's test key; and a worker holding that key.
