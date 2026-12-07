@@ -80,6 +80,9 @@ type Round struct {
 	// Told: members told of their money by SMS (0058); Untold: notices
 	// recorded without an accepted SMS (no phone, no sender, too late, refused).
 	Told, Untold int
+	// Collected: loan instalments taken from borrowers' savings on their due
+	// dates (0060); one not covered is left missed, and taken when it is.
+	Collected int
 }
 
 type Config struct {
@@ -173,6 +176,11 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 	// arrives second; two arriving at once see neither, and this finds them.
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {
 		return r, fmt.Errorf("wallet: matching claims a race missed: %w", err)
+	}
+	// Loans due today repay themselves from savings (0060), after this tick's
+	// deposits are credited, so a deposit that covers an instalment counts.
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {
+		return r, fmt.Errorf("wallet: collecting loan instalments due: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err

@@ -197,6 +197,9 @@ BREAKS = [
  ('notices_wrong_account', '\t\t       coalesce((SELECT right(t.to_account, 4)', '\t\t       coalesce((SELECT right(CASE WHEN $3 THEN t.from_account ELSE t.to_account END, 4)'),
  ('notices_amount_wrong', '\tsent, err := w.cfg.SMS.Send(ctx, n.phone, refMoneyText(n))',
   '\tif w.brk == "notices_amount_wrong" {\n\t\tn.amount /= 10\n\t}\n\tsent, err := w.cfg.SMS.Send(ctx, n.phone, refMoneyText(n))'),
+ ('loans_never_collected', '''	if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {''',
+  '''	if w.brk == "loans_never_collected" {
+	} else if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {'''),
  ('rematch_skipped', '''	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {''',
   '''	if w.brk == "rematch_skipped" {
 		return r, w.sweep(ctx, &r)
@@ -250,6 +253,7 @@ hdr = '''//go:build tier1
 //	sweep_could_not_as_matched  a history VFD did not give recorded as nothing missing
 //	sweep_believed              a deposit in the history credited without VFD's requery
 //	rematch_skipped             claims a race missed never matched
+//	loans_never_collected       loan instalments due never taken from savings (0060)
 //	banks_never_taken           VFD's list of banks never taken
 //	banks_taken_every_time      VFD's list taken on every tick, not once a day
 //	bank_unchecked              a member's bank details never checked with VFD (0040)

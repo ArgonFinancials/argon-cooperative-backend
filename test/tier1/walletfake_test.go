@@ -27,6 +27,7 @@
 //	sweep_could_not_as_matched  a history VFD did not give recorded as nothing missing
 //	sweep_believed              a deposit in the history credited without VFD's requery
 //	rematch_skipped             claims a race missed never matched
+//	loans_never_collected       loan instalments due never taken from savings (0060)
 //	banks_never_taken           VFD's list of banks never taken
 //	banks_taken_every_time      VFD's list taken on every tick, not once a day
 //	bank_unchecked              a member's bank details never checked with VFD (0040)
@@ -133,6 +134,12 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 	}
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_rematch()`).Scan(&r.Rematched); err != nil {
 		return r, fmt.Errorf("wallet: matching claims a race missed: %w", err)
+	}
+	// Loans due today repay themselves from savings (0060), after this tick's
+	// deposits are credited, so a deposit that covers an instalment counts.
+	if w.brk == "loans_never_collected" {
+	} else if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {
+		return r, fmt.Errorf("wallet: collecting loan instalments due: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err

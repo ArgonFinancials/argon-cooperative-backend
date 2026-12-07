@@ -565,5 +565,19 @@ BEGIN
   END IF;
 END $$;
 
+-- 0060: A LOAN REPAYS ITSELF FROM SAVINGS ON ITS DUE DATES. The wallet worker
+-- runs the collection (SECURITY DEFINER: it reads positions and posts the
+-- entry); no role writes a collection or names one on an entry. The app reads
+-- them for the loan's position.
+DO $$
+BEGIN
+  IF to_regclass('public.loan_collections') IS NOT NULL THEN
+    GRANT SELECT ON loan_collections TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT EXECUTE ON FUNCTION loan_collect_due(uuid) TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;
