@@ -334,7 +334,7 @@ components:
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
-             loan_application, loan_prepayment]
+             loan_application, loan_prepayment, wallet_withdrawal]
 
     ProposePeriodClose:
       type: object
@@ -1738,6 +1738,51 @@ components:
         instalments:
           type: array
           items: { $ref: '#/components/schemas/LoanInstalmentPosition' }
+
+    MemberWallet:
+      type: object
+      required: [memberId, balanceKobo, onItsWayKobo, availableKobo, payouts]
+      description: |
+        The member's wallet (0062, 0063): money paid to them that is not
+        savings, a loan paid out at the last signature. It is Argon's record;
+        the money is in the pool. They move it to their own bank account.
+      properties:
+        memberId: { type: string, format: uuid }
+        balanceKobo:
+          description: What the wallet holds (money on its way out still counted until VFD confirms it).
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        onItsWayKobo:
+          description: Payouts asked for and not yet confirmed or failed, each with its charges.
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        availableKobo:
+          description: What may be moved now, charges included (balance less what is on its way).
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        payouts:
+          type: array
+          description: Newest first.
+          items: { $ref: '#/components/schemas/WalletPayout' }
+
+    WalletPayout:
+      type: object
+      required: [id, amountKobo, chargesKobo, state, askedAt]
+      properties:
+        id: { type: string, format: uuid }
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        chargesKobo:
+          description: The transfer's charges, fixed when it was asked for, taken from the wallet with it.
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        state:
+          type: string
+          enum: [on_its_way, paid, failed]
+          description: "failed: VFD did not pay it; the money is back in the wallet."
+        askedAt: { type: string, format: date-time }
+
+    WalletWithdrawal:
+      type: object
+      required: [amountKobo, pinProofId]
+      properties:
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        pinProofId: { type: string, format: uuid, description: "A proof for wallet_withdrawal." }
 
     LoanProduct:
       type: object
@@ -4092,6 +4137,61 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "The database's refusal, its name as the code: prepay_positive, prepay_within_owed, prepay_within_withdrawable, prepay_not_ahead_of_terms, account_floor_unset, loan_repaid_after_disbursement, loan_written_off; the message carries the figures."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /members/{memberId}/wallet:
+    get:
+      operationId: getMemberWallet
+      x-argon-built: true
+      summary: The caller's own wallet (a loan paid out to them), and their payouts from it
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberWallet' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own record.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /members/{memberId}/wallet/withdrawals:
+    post:
+      operationId: withdrawFromWallet
+      x-argon-built: true
+      summary: The caller moves money from their own wallet to their own bank account, on their own PIN step-up
+      description: |
+        0063: no signatory (the loan was approved when it was paid in). The
+        transfer goes to the member's bank details, VFD's name check settled
+        (0040), from Argon's pool, as a savings withdrawal's does; its
+        charges are the withdrawal series', taken from the wallet with it.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/WalletWithdrawal' } } }
+      responses:
+        '201':
+          description: Asked for; the wallet now, the payout on its way.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberWallet' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (no valid proof for wallet_withdrawal, the caller's own, unspent)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own record.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: wallet_out_within_balance (more than the wallet has, charges counted), wallet_out_positive, needs_bank_account, bank_not_checked, bank_not_found, bank_name_unconfirmed (their bank details, as for a savings withdrawal); the message says why, in words the member reads."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/loans:

@@ -74,4 +74,14 @@
 # refused), vendored spec and LEDGER_CONTRACT from b9c23c8; then the bell, a
 # member's notifications with an unread dot (0058). Its session: gate 30/30;
 # the bell against the dev API at bd6562f (34 unread, opened, the dot gone).
-280fbc2ac333ab3708b088a6391956242df1236b
+# 66bae1c: on 280fbc2, the executives' portal, push A of the redesign: the
+# green sidebar on every officer screen on a wide screen (/approver/*,
+# /admin/ledger, /admin/loans) and /approver/dashboard (society savings,
+# contributions this month vs last, loans outstanding, requests waiting), on
+# existing endpoints only. Docs vendored at f6e6d60.
+# df7138a: on 66bae1c, push B: the executives' screens restyled on real
+# data: approvals by status with signature dots, members' sign-in state,
+# contributions for every officer (period reports, the journal), the loan
+# book with borrowers and a repaid bar, staff activity as a timeline. Its
+# session's gate 30/30.
+df7138abfba75b5f8ae643a9428af7c97bc55407

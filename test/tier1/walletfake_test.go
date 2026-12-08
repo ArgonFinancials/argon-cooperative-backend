@@ -6,6 +6,7 @@
 //
 //	pays_officer_holds          pays a hold an officer authorised by hand
 //	pays_unopened_society       pays a hold in a society whose VFD account is not recorded (0048)
+//	wallet_holds_unsent         never sends a member's hold on their own wallet (0063)
 //	no_enquiry                  sends without VFD confirming the member's account
 //	send_00_waits               VFD's 00 to the send not taken as the payment
 //	refused_released            a refused send released at once (VFD had sent 3 of 32 of those)
@@ -287,7 +288,8 @@ func (w *refWallet) sendNew(ctx context.Context, r *wallet.Round) error {
 	rows, err := w.cfg.DB.Query(ctx, `
 		SELECT h.id::text, h.amount_kobo, b.account_number, b.bank_code, b.vfd_name
 		  FROM withdrawal_holds h
-		  JOIN credential_acts a ON a.id = h.act_id AND (a.kind = 'approval_signature' OR $2)
+		  -- the last signature's holds (§13), and a member's own on their wallet (0063)
+		  JOIN credential_acts a ON a.id = h.act_id AND ((a.kind IN ('approval_signature', 'wallet_withdrawal') AND NOT (a.kind = 'wallet_withdrawal' AND $4)) OR $2)
 		  JOIN member_bank_current b ON b.member_id = h.member_id AND b.name_settled
 		 WHERE NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM withdrawal_hold_releases rl WHERE rl.hold_id = h.id)
@@ -297,7 +299,7 @@ func (w *refWallet) sendNew(ctx context.Context, r *wallet.Round) error {
 		   -- see why on wallet_exceptions, and the database refuses it anyway.
 		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))
 		   AND ($1 = '' OR h.society_id::text = $1)
-		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society")
+		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society", w.brk == "wallet_holds_unsent")
 	if err != nil {
 		return fmt.Errorf("wallet: the holds to pay: %w", err)
 	}

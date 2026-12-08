@@ -174,6 +174,7 @@ const (
 	ActDeviceRevocation      ActKind = "device_revocation"           // 0057: a person revoking one of their own devices
 	ActLoanApplication       ActKind = "loan_application"            // 0061: a member applying for a loan
 	ActLoanPrepayment        ActKind = "loan_prepayment"             // 0061: a borrower repaying early from their savings
+	ActWalletWithdrawal      ActKind = "wallet_withdrawal"           // 0063: a member moving their wallet to their own bank
 )
 
 // ActKinds is every kind a proof can be minted for: credential_acts.kind.
@@ -189,7 +190,7 @@ var ActKinds = []ActKind{ActLedgerBatch, ActPinChange, ActMemberReset, ActPhoneC
 	ActEnrolmentIssue, ActMemberRegister, ActPaymentResolution, ActMemberEmail, ActMemberStatus,
 	ActMemberBankAccount, ActBankNameConfirmation, ActDisputeCorrection, ActDisputeDecision, ActEntryCorrection, ActEntryDecision, ActPeriodClose, ActPeriodCloseDecision,
 	ActStaffAssignment, ActStaffUnassignment, ActSocietyFounding, ActFoundingOfficer, ActSocietySetting, ActMemberVfdAccount, ActDeviceRevocation,
-	ActLoanApplication, ActLoanPrepayment}
+	ActLoanApplication, ActLoanPrepayment, ActWalletWithdrawal}
 
 // Proof is a minted step-up. Its id is what the act names; it is spent by the
 // act, inside the act's own transaction, and by nothing else.

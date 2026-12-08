@@ -317,7 +317,8 @@ func (w *worker) sendNew(ctx context.Context, r *Round) error {
 	rows, err := w.cfg.DB.Query(ctx, `
 		SELECT h.id::text, h.amount_kobo, b.account_number, b.bank_code, b.vfd_name
 		  FROM withdrawal_holds h
-		  JOIN credential_acts a ON a.id = h.act_id AND a.kind = 'approval_signature'
+		  -- the last signature's holds (§13), and a member's own on their wallet (0063)
+		  JOIN credential_acts a ON a.id = h.act_id AND a.kind IN ('approval_signature', 'wallet_withdrawal')
 		  JOIN member_bank_current b ON b.member_id = h.member_id AND b.name_settled
 		 WHERE NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM withdrawal_hold_releases rl WHERE rl.hold_id = h.id)

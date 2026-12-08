@@ -368,6 +368,8 @@ func (s *server) SignApproval(ctx context.Context, req SignApprovalRequestObject
 			return SignApproval422JSONResponse{Code: bankRefusals[c], Message: dbMessage(err)}, nil
 		case c == "bank_setter_authorises": // 0040: whoever set the bank details
 			return SignApproval403JSONResponse(Problem{Code: "conflict_of_interest", Message: dbMessage(err)}), nil
+		case c == "loan_guarantors_met" || c == "loan_wallet_accounts": // 0062: the last signature pays a loan out
+			return SignApproval422JSONResponse{Code: c, Message: dbMessage(err)}, nil
 		}
 		return nil, err
 	}

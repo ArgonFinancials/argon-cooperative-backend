@@ -37,6 +37,8 @@
 //	appr_last_signature_no_hold   the signature that reaches quorum places no hold (an officer must still authorise)
 //	appr_refused_hold_signs       the hold is refused and the signature is recorded anyway (approved, and cannot be paid)
 //	appr_hold_refusal_as_500      the refused last signature answers 500, not 422 with what changed
+//	appr_loan_paid_as_500         a loan's last signature, refused as it pays into the wallet (a
+//	                              guarantee withdrawn since the request), answers 500 (0062; suite wallet_api)
 //
 // Shared: money_as_numbers.
 package tier1
@@ -357,6 +359,8 @@ func (f *fakeAPI) SignApproval(ctx context.Context, req api.SignApprovalRequestO
 			return api.SignApproval422JSONResponse{Code: fakeBankRefusals[c], Message: dbMessage(err)}, nil
 		case c == "bank_setter_authorises" && f.brk != "bank_setter_signs_unmapped": // 0040
 			return api.SignApproval403JSONResponse{Code: "conflict_of_interest", Message: dbMessage(err)}, nil
+		case (c == "loan_guarantors_met" || c == "loan_wallet_accounts") && f.brk != "appr_loan_paid_as_500": // 0062
+			return api.SignApproval422JSONResponse{Code: c, Message: dbMessage(err)}, nil
 		}
 		return nil, err
 	}

@@ -27,3 +27,17 @@ func TestWalletWorker32_InstalmentsDueAreTakenFromSavingsOnTheTick(t *testing.T)
 		t.Fatalf("TAKEN TWICE — the next tick collected %d more", r.Collected)
 	}
 }
+
+func TestWalletWorker33_AMembersWalletHoldIsPaidFromThePool(t *testing.T) {
+	w := newWalletOutWorld(t, true)
+	hold, err := walletOut(t, w, w.borrower, w.bMem, payKobo, false)
+	fixture(t, err, "the member's hold on their wallet")
+	f := newSwitchVFD(t, okModes)
+	tick(t, walletWorkerFor(t, w.c.s.id, f.srv.URL))
+	if p := paymentOf(t, hold); p.transfer == "" || p.outcome != "paid" || !p.posted {
+		t.Fatalf("NOT PAID — the member's own hold on their wallet: %+v; want sent from the pool, paid and posted", p)
+	}
+	if got, want := walletOf(t, w.bMem), loanPrincipal-payKobo-walletCharges(t, w, payKobo); got != want {
+		t.Fatalf("NOT FROM THE WALLET — it holds %d after the payout; want %d", got, want)
+	}
+}
