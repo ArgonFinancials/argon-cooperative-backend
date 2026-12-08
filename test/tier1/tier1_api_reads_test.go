@@ -1,0 +1,216 @@
+//go:build tier1
+
+// ACCEPTANCE TESTS — THE REDESIGN'S READS OVER HTTP (2026-12-08). The register
+// shows each member's savings and account tier; a loan, its guarantees given
+// and not withdrawn; officers read the society's rules and their history; a
+// member finds fellow members to ask as guarantors (names and numbers, ten at
+// most, never themselves, never an exited member); contributions by month,
+// net of reversals, counted without them.
+package tier1
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"testing"
+)
+
+type readsAPI struct {
+	*paidWorld
+	api *mapi
+}
+
+func newReadsAPI(t *testing.T) *readsAPI {
+	t.Helper()
+	return &readsAPI{paidWorld: newPaidWorld(t, true), api: &mapi{srv: apiServer(t)}}
+}
+
+func (w *readsAPI) get(t *testing.T, user, path string, v any) resp {
+	t.Helper()
+	r := w.api.onTok(t, http.MethodGet, signIn(t, user), path, nil)
+	if v != nil {
+		json.Unmarshal(r.body, v)
+	}
+	return r
+}
+
+// namedMember: a member of w's society with a sign-in, named and in a status.
+func (w *readsAPI) namedMember(t *testing.T, name, status string) (user, member, number string) {
+	t.Helper()
+	user = w.c.s.user(name)
+	number = fmt.Sprintf("R-%d", seq.Add(1))
+	fixture(t, db.QueryRow(bg(), `INSERT INTO members (society_id, branch_id, member_number, full_name, phone, status, collection_channel, joined_on, user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, 'cash', '2020-01-01', $7) RETURNING id`,
+		w.c.s.id, w.c.s.branch, number, name, fmt.Sprintf("+23480%08d", seq.Add(1)), status, user).Scan(&member), "the member "+name)
+	return
+}
+
+type regRowView struct {
+	MemberId     string `json:"memberId"`
+	MemberNumber string `json:"memberNumber"`
+	SavingsKobo  string `json:"savingsKobo"`
+	AccountTier  *int   `json:"accountTier"`
+}
+
+func (w *readsAPI) registerRow(t *testing.T, member string) regRowView {
+	t.Helper()
+	var number string
+	fixture(t, db.QueryRow(bg(), `SELECT member_number FROM members WHERE id = $1`, member).Scan(&number), "the member's number")
+	var page struct {
+		Items []regRowView `json:"items"`
+	}
+	r := w.get(t, w.s1, "/societies/"+w.c.s.id+"/members?q="+url.QueryEscape(number), &page)
+	for _, m := range page.Items {
+		if m.MemberId == member {
+			return m
+		}
+	}
+	t.Fatalf("NOT FOUND — the member in the register: %d %s", r.status, r.body)
+	return regRowView{}
+}
+
+func TestApiReads01_TheRegisterShowsSavingsAndTheAccountTier(t *testing.T) {
+	w := newReadsAPI(t)
+	var savings int64
+	fixture(t, db.QueryRow(bg(), `SELECT savings_kobo FROM member_position($1)`, w.bMem).Scan(&savings), "the borrower's savings")
+	row := w.registerRow(t, w.bMem)
+	if savings == 0 || row.SavingsKobo != strconv.FormatInt(savings, 10) {
+		t.Fatalf("WRONG SAVINGS — the register shows %q; want %d, their balance", row.SavingsKobo, savings)
+	}
+	if row.AccountTier != nil {
+		t.Fatalf("WRONG TIER — %d for a member with no account of their own; want null", *row.AccountTier)
+	}
+	fixture(t, one(`INSERT INTO auth_credentials (user_id, pin_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING`, w.borrower, hashPIN("4827")), "the borrower's PIN")
+	id, err := askOpen(t, ask{actor: w.borrower, member: w.bMem})
+	fixture(t, err, "the borrower asks for their account")
+	fixture(t, walletOpens(w.c.s.id, w.bMem, id, freshBVN()), "VFD opens it")
+	if row := w.registerRow(t, w.bMem); row.AccountTier == nil || *row.AccountTier != 1 {
+		t.Fatalf("NO TIER — the register after VFD opened the member's account: %+v; want accountTier 1", row)
+	}
+}
+
+func TestApiReads02_ALoanCountsGuaranteesGivenAndNotWithdrawn(t *testing.T) {
+	w := newReadsAPI(t)
+	loan, err := w.agreeFlat(even())
+	fixture(t, err, "the loan")
+	g1 := w.guaranteed(t, loan, w.g1, w.g1Mem)
+	w.guaranteed(t, loan, w.g2, w.g2Mem)
+	fixture(t, w.withdrawAs(t, w.g1, g1), "the first guarantor withdraws")
+	var p struct {
+		Received *int `json:"guaranteesReceived"`
+		Required *int `json:"guaranteesRequired"`
+	}
+	r := w.get(t, w.borrower, "/loans/"+loan+"?asOf="+refToday().Format("2006-01-02"), &p)
+	if r.status != http.StatusOK || p.Received == nil || p.Required == nil || *p.Received != 1 || *p.Required != 2 {
+		t.Fatalf("WRONG GUARANTEES — %d %s; want 1 received of 2 required (one withdrawn)", r.status, r.body)
+	}
+}
+
+func TestApiReads03_OfficersReadTheRulesAndTheirHistory(t *testing.T) {
+	w := newReadsAPI(t)
+	fixture(t, setQuorum(w.c.s.id, 2, opName, opHost, "Minutes 2026/14", today(t, 0), "The committee resolved two signatures for withdrawals"), "the quorum set")
+	var rules struct {
+		Withdrawal *int `json:"withdrawalSignaturesRequired"`
+		Changes    []struct {
+			NewValue      string  `json:"newValue"`
+			ResolutionRef *string `json:"resolutionRef"`
+		} `json:"changes"`
+	}
+	r := w.get(t, w.s1, "/societies/"+w.c.s.id+"/settings", &rules)
+	if r.status != http.StatusOK || rules.Withdrawal == nil || *rules.Withdrawal != 2 {
+		t.Fatalf("WRONG RULES — %d %s; want withdrawals at 2 signatures", r.status, r.body)
+	}
+	if len(rules.Changes) == 0 || rules.Changes[0].NewValue != "2" || rules.Changes[0].ResolutionRef == nil || *rules.Changes[0].ResolutionRef != "Minutes 2026/14" {
+		t.Fatalf("NO HISTORY — %s; want the change to 2 first, on Minutes 2026/14", r.body)
+	}
+	if r := w.get(t, w.borrower, "/societies/"+w.c.s.id+"/settings", nil); r.status != http.StatusNotFound {
+		t.Fatalf("SHOWN — the rules to a member with no post: %d; want 404", r.status)
+	}
+}
+
+func TestApiReads04_AMemberFindsGuarantorsByNameOrNumber(t *testing.T) {
+	w := newReadsAPI(t)
+	caller, _, _ := w.namedMember(t, "Kelechi Abara Caller", "active")
+	var eleventh string
+	for i := 1; i <= 11; i++ {
+		_, _, eleventh = w.namedMember(t, fmt.Sprintf("Kelechi Abara %02d", i), "active")
+	}
+	w.namedMember(t, "Kelechi Abara Gone", "exited")
+	find := func(user, q string) (resp, []string) {
+		var c struct {
+			Candidates []struct {
+				FullName     string `json:"fullName"`
+				MemberNumber string `json:"memberNumber"`
+			} `json:"candidates"`
+		}
+		r := w.get(t, user, "/societies/"+w.c.s.id+"/guarantor-candidates?q="+url.QueryEscape(q), &c)
+		names := []string{}
+		for _, x := range c.Candidates {
+			names = append(names, x.FullName)
+		}
+		return r, names
+	}
+	if r, names := find(caller, "abara"); r.status != http.StatusOK || len(names) != 10 {
+		t.Fatalf("WRONG LIST — %d, %d names for 11 matching members; want 200 and 10 at most: %v", r.status, len(names), names)
+	}
+	if _, names := find(caller, "Abara Caller"); len(names) != 0 {
+		t.Fatalf("OFFERED — the caller as their own guarantor: %v", names)
+	}
+	if _, names := find(caller, "Abara Gone"); len(names) != 0 {
+		t.Fatalf("OFFERED — an exited member as a guarantor: %v", names)
+	}
+	if _, names := find(caller, eleventh); len(names) != 1 || names[0] != "Kelechi Abara 11" {
+		t.Fatalf("NOT FOUND — a member by their number %s: %v", eleventh, names)
+	}
+	stranger := newChart(t).s.user("A member of another society")
+	if r, _ := find(stranger, "abara"); r.status != http.StatusNotFound {
+		t.Fatalf("SEARCHED — the society's members by someone not a member: %d; want 404", r.status)
+	}
+	if r, _ := find(caller, "ab"); r.status != http.StatusBadRequest {
+		t.Fatalf("ANSWERED — two letters: %d; want 400", r.status)
+	}
+}
+
+func TestApiReads05_ContributionsByMonthNetOfReversals(t *testing.T) {
+	w := newReadsAPI(t)
+	var day string
+	fixture(t, db.QueryRow(bg(), `SELECT ((auth_now() AT TIME ZONE 'Africa/Lagos')::date)::text`).Scan(&day), "today in Lagos")
+	month := day[:7]
+	contribute := func(kobo int64, on string) string {
+		id, err := w.c.s.postEntry(entry{kind: "contribution_in", valueDate: on},
+			line{acct: w.c.bank, kobo: kobo}, line{acct: w.c.savings, kobo: -kobo, member: w.bMem})
+		fixture(t, err, "a contribution")
+		return id
+	}
+	contribute(500000, day)
+	twice := contribute(300000, day)
+	_, err := w.c.s.postEntry(entry{kind: "contribution_in", valueDate: day, reverses: twice, reason: "Posted twice in error by the treasurer"},
+		line{acct: w.c.bank, kobo: -300000}, line{acct: w.c.savings, kobo: 300000, member: w.bMem})
+	fixture(t, err, "the reversal")
+	var m struct {
+		Months []struct {
+			Period     string `json:"period"`
+			AmountKobo string `json:"amountKobo"`
+			Count      int    `json:"count"`
+		} `json:"months"`
+		Today struct {
+			AmountKobo string `json:"amountKobo"`
+			Count      int    `json:"count"`
+		} `json:"today"`
+	}
+	r := w.get(t, w.s1, "/societies/"+w.c.s.id+"/reports/monthly-contributions?months=2", &m)
+	if r.status != http.StatusOK || len(m.Months) != 2 || m.Months[1].Period != month {
+		t.Fatalf("WRONG MONTHS — %d %s; want two, %s last", r.status, r.body, month)
+	}
+	if m.Months[1].AmountKobo != "500000" || m.Today.AmountKobo != "500000" {
+		t.Fatalf("WRONG AMOUNT — %s; want ₦5,000 this month and today, the reversed ₦3,000 netted", r.body)
+	}
+	if m.Months[1].Count != 1 || m.Today.Count != 1 {
+		t.Fatalf("WRONG COUNT — %s; want 1, the reversed contribution not counted", r.body)
+	}
+	if r := w.get(t, w.borrower, "/societies/"+w.c.s.id+"/reports/monthly-contributions", nil); r.status != http.StatusNotFound {
+		t.Fatalf("SHOWN — the society's contributions to a member with no post: %d; want 404", r.status)
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,8 @@ func (f *fakeAPI) summary(ctx context.Context, q querier, member string) (api.Me
 	var id, branch, status, enrol string
 	var joined time.Time
 	var setByID, setByName *string
+	var savings int64
+	var opened bool
 	err := q.QueryRow(ctx, `SELECT m.id::text, m.member_number, m.full_name, m.phone, b.code, m.status::text, m.joined_on,
 		  EXISTS (SELECT 1 FROM auth_credentials c WHERE c.user_id = m.user_id),
 		  EXISTS (SELECT 1 FROM auth_devices d WHERE d.user_id = m.user_id AND d.revoked_at IS NULL),
@@ -69,14 +72,24 @@ func (f *fakeAPI) summary(ctx context.Context, q querier, member string) (api.Me
 		  EXISTS (SELECT 1 FROM ledger_entries e JOIN ledger_lines l ON l.entry_id = e.id JOIN accounts a ON a.id = l.account_id
 		           WHERE e.kind = 'opening_balance' AND e.reverses_id IS NULL AND l.member_id = m.id AND a.role = 'member_savings'
 		             AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_id = e.id)),
-		  m.email, ea.actor_user_id::text, eu.full_name, m.email_set_at
+		  m.email, ea.actor_user_id::text, eu.full_name, m.email_set_at,
+		  (SELECT savings_kobo FROM member_position(m.id)),
+		  EXISTS (SELECT 1 FROM member_account_openings o WHERE o.member_id = m.id AND o.state = 'opened')
 		FROM members m JOIN branches b ON b.id = m.branch_id
 		LEFT JOIN credential_acts ea ON ea.id = m.email_set_by_act LEFT JOIN users eu ON eu.id = ea.actor_user_id
 		WHERE m.id = $1`, member).
 		Scan(&id, &s.MemberNumber, &s.FullName, &s.Phone, &branch, &status, &joined, &s.HasPin, &s.HasTrustedDevice, &enrol, &s.OpeningBalancePosted,
-			&s.Email, &setByID, &setByName, &s.EmailSetAt)
+			&s.Email, &setByID, &setByName, &s.EmailSetAt, &savings, &opened)
 	if err != nil {
 		return s, err
+	}
+	if f.brk == "reads_savings_blind" {
+		savings = 0
+	}
+	s.SavingsKobo = api.Magnitude(strconv.FormatInt(savings, 10))
+	if opened && f.brk != "reads_tier_blind" {
+		t := api.MemberSummaryAccountTier(1)
+		s.AccountTier = &t
 	}
 	if f.brk == "members_enrolment_blind" {
 		enrol = "none"

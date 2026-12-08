@@ -592,5 +592,12 @@ BEGIN
   END IF;
 END $$;
 
+-- THE REDESIGN'S READS (2026-12-08): officers read their society's rules and
+-- the history of their changes. What changed, on which resolution and why;
+-- never the operator's name or the server login that ran it (Argon's own
+-- record, not the society's). Read only: settings change through the
+-- operator's and staff's SECURITY DEFINER setters alone.
+GRANT SELECT (id, society_id, setting, old_value, new_value, resolution_ref, resolution_date, reason, at) ON society_settings_log TO argon_app;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

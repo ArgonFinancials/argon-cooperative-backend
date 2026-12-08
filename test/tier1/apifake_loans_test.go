@@ -142,9 +142,12 @@ func (f *fakeAPI) loanPosition(ctx context.Context, loanID string, asOf time.Tim
 		agreed                    time.Time
 	)
 	err := f.db.QueryRow(ctx, `SELECT l.id::text, l.society_id::text, l.member_id::text, p.code, p.name, l.principal_kobo,
-		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id)
-		  FROM loans l JOIN loan_products p ON p.id = l.product_id WHERE l.id = $1`, loanID).
-		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &agreed, &prepay, &p.InterestRateBp, &interestTotal)
+		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id),
+		       CASE WHEN $2 THEN (SELECT count(*)::int FROM loan_guarantees g WHERE g.loan_id = l.id) ELSE loan_current_guarantees(l.id) END,
+		       l.guarantors_required
+		  FROM loans l JOIN loan_products p ON p.id = l.product_id WHERE l.id = $1`, loanID, f.brk == "reads_guarantees_withdrawn_counted").
+		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &agreed, &prepay, &p.InterestRateBp, &interestTotal,
+			&p.GuaranteesReceived, &p.GuaranteesRequired)
 	if err != nil {
 		return p, err
 	}

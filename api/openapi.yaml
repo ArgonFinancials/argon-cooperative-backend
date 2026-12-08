@@ -892,7 +892,7 @@ components:
 
     MemberSummary:
       type: object
-      required: [memberId, memberNumber, fullName, phone, branchCode, status, joinedOn, posts, hasPin, hasTrustedDevice, enrolment, openingBalancePosted, email, emailSetBy, emailSetAt]
+      required: [memberId, memberNumber, fullName, phone, branchCode, status, joinedOn, posts, hasPin, hasTrustedDevice, enrolment, openingBalancePosted, email, emailSetBy, emailSetAt, savingsKobo, accountTier]
       properties:
         memberId: { type: string, format: uuid }
         memberNumber: { type: string }
@@ -914,6 +914,14 @@ components:
         hasPin: { type: boolean }
         openingBalancePosted: { type: boolean, description: "Whether an opening balance has been posted for them (postLedgerBatch): what the treasurer's screen still has to do." }
         hasTrustedDevice: { type: boolean }
+        savingsKobo:
+          description: "Their savings today, as their own balance reads it (member_position)."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        accountTier:
+          type: integer
+          nullable: true
+          enum: [1]
+          description: "Their own VFD account's tier: 1 once VFD has opened it on BVN and date of birth (0055); null when they have none. Tier 2 is not built yet."
         email: { type: string, nullable: true, description: "Where an emailed enrolment code goes; null when none is recorded (0034)." }
         emailSetBy:
           nullable: true
@@ -1682,8 +1690,10 @@ components:
       required: [loanId, societyId, memberId, productCode, productName, principalKobo, termMonths, purpose,
                  agreedAt, asOf, approvalStatus, disbursedOn, outstandingKobo, dueToDateKobo, paidToDateKobo,
                  arrearsKobo, missedInstalments, daysInArrears, condition, disagreement, reason, instalments,
-                 interestRateBp, interestKobo, interestPaidKobo]
+                 interestRateBp, interestKobo, interestPaidKobo, guaranteesReceived, guaranteesRequired]
       properties:
+        guaranteesReceived: { type: integer, minimum: 0, description: "Guarantees given and not withdrawn (0008 loan_current_guarantees)." }
+        guaranteesRequired: { type: integer, minimum: 0, description: "Guarantees the loan was agreed with; it is sent for approval and paid out only with this many." }
         loanId: { type: string, format: uuid }
         interestRateBp:
           type: integer
@@ -1738,6 +1748,80 @@ components:
         instalments:
           type: array
           items: { $ref: '#/components/schemas/LoanInstalmentPosition' }
+
+    SocietyRules:
+      type: object
+      required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
+                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, changes]
+      description: |
+        The society's rules as the database holds them, for its officers. Set by
+        Argon staff or the operator on the society's resolution (0014, 0051);
+        every change is in changes, newest first.
+      properties:
+        societyId: { type: string, format: uuid }
+        signaturesRequired: { type: integer, description: "The general signature count (0001)." }
+        withdrawalSignaturesRequired: { type: integer, nullable: true, description: "Signatures a withdrawal needs (0011); null until set: no withdrawal can be approved." }
+        writeOffSignaturesRequired: { type: integer, nullable: true, description: "Signatures a loan write-off needs (0009); null until set." }
+        withdrawalRequestDays: { type: integer, description: "Days a request stays open for signatures (0016)." }
+        accountFloorKobo:
+          nullable: true
+          description: "What a member keeps in savings and cannot withdraw (0011); null until set."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        guardThresholdKobo:
+          description: "The large-withdrawal threshold (0001)."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
+        changes:
+          type: array
+          description: "The last 50 changes, newest first."
+          items:
+            type: object
+            required: [setting, oldValue, newValue, resolutionRef, resolutionDate, reason, at]
+            properties:
+              setting: { type: string }
+              oldValue: { type: string, nullable: true }
+              newValue: { type: string }
+              resolutionRef: { type: string, nullable: true }
+              resolutionDate: { type: string, format: date, nullable: true }
+              reason: { type: string, nullable: true }
+              at: { type: string, format: date-time }
+
+    GuarantorCandidates:
+      type: object
+      required: [candidates]
+      properties:
+        candidates:
+          type: array
+          description: "At most 10, by name. Names and numbers only: nothing else about a fellow member."
+          items:
+            type: object
+            required: [memberId, fullName, memberNumber]
+            properties:
+              memberId: { type: string, format: uuid }
+              fullName: { type: string }
+              memberNumber: { type: string }
+
+    MonthlyContributions:
+      type: object
+      required: [societyId, months, today]
+      description: |
+        Contributions to members' savings by value date, Lagos months, oldest
+        first, the current month last. amountKobo nets reversals, as the period
+        report does. count is the contributions posted in it and not reversed.
+      properties:
+        societyId: { type: string, format: uuid }
+        months:
+          type: array
+          items: { $ref: '#/components/schemas/ContributionTotal' }
+        today: { $ref: '#/components/schemas/ContributionTotal' }
+
+    ContributionTotal:
+      type: object
+      required: [period, amountKobo, count]
+      properties:
+        period: { type: string, description: "YYYY-MM for a month, YYYY-MM-DD for today." }
+        amountKobo: { type: string, pattern: '^-?[0-9]+$', description: "Kobo; negative only if reversals exceed contributions in it." }
+        count: { type: integer, minimum: 0 }
 
     MemberWallet:
       type: object
@@ -4996,6 +5080,72 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
+  /societies/{societyId}/settings:
+    get:
+      operationId: getSocietyRules
+      x-argon-built: true
+      summary: The society's rules and their history, for its officers
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SocietyRules' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/guarantor-candidates:
+    get:
+      operationId: findGuarantorCandidates
+      x-argon-built: true
+      summary: A member finds fellow members to ask as guarantors
+      description: |
+        For an active member of the society: its other active members whose
+        member number is q (case ignored) or whose name contains q. Names and
+        numbers only, at most 10; not paged, so nobody scrolls the register.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 3, maxLength: 100 } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/GuarantorCandidates' } } }
+        '400':
+          description: "bad_request: q missing or shorter than 3 characters."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller is not an active member of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/reports/monthly-contributions:
+    get:
+      operationId: getMonthlyContributions
+      x-argon-built: true
+      summary: Contributions per month and today, in one call, for the officers' charts
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: months, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 24, default: 6 } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MonthlyContributions' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller may not read the books of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
   /societies/{societyId}/reports/period:
     get:
       operationId: getPeriodReport

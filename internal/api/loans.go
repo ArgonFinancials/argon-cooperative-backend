@@ -68,9 +68,11 @@ func (s *server) loanPosition(ctx context.Context, loanID string, asOf time.Time
 		interest      int64
 	)
 	if err := s.db.QueryRow(ctx, `SELECT l.id::text, l.society_id::text, l.member_id::text, p.code, p.name, l.principal_kobo,
-		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id)
+		       l.term_months, l.purpose, l.agreed_at, l.allows_prepayment, l.interest_rate_bp, loan_interest_total(l.id),
+		       loan_current_guarantees(l.id), l.guarantors_required
 		  FROM loans l JOIN loan_products p ON p.id = l.product_id WHERE l.id = $1`, loanID).
-		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &p.AgreedAt, &prepay, &p.InterestRateBp, &interest); err != nil {
+		Scan(&lid, &sid, &mid, &p.ProductCode, &p.ProductName, &principal, &term, &p.Purpose, &p.AgreedAt, &prepay, &p.InterestRateBp, &interest,
+			&p.GuaranteesReceived, &p.GuaranteesRequired); err != nil {
 		return p, err
 	}
 	day := asOf.Format("2006-01-02")

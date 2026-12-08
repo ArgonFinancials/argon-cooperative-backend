@@ -61,6 +61,8 @@ func memberSummary(ctx context.Context, q querier, member string) (MemberSummary
 	var id, status, enrol string
 	var joined time.Time
 	var setByID, setByName *string
+	var savings int64
+	var tier *int
 	err := q.QueryRow(ctx, `SELECT m.id::text, m.member_number, m.argon_id, m.full_name, m.phone, b.code, m.status::text, m.joined_on,
 		  EXISTS (SELECT 1 FROM auth_credentials c WHERE c.user_id = m.user_id),
 		  EXISTS (SELECT 1 FROM auth_devices d WHERE d.user_id = m.user_id AND d.revoked_at IS NULL),
@@ -73,16 +75,23 @@ func memberSummary(ctx context.Context, q querier, member string) (MemberSummary
 		  EXISTS (SELECT 1 FROM ledger_entries e JOIN ledger_lines l ON l.entry_id = e.id JOIN accounts a ON a.id = l.account_id
 		           WHERE e.kind = 'opening_balance' AND e.reverses_id IS NULL AND l.member_id = m.id AND a.role = 'member_savings'
 		             AND NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reverses_id = e.id)),
-		  m.email, ea.actor_user_id::text, eu.full_name, m.email_set_at
+		  m.email, ea.actor_user_id::text, eu.full_name, m.email_set_at,
+		  (SELECT savings_kobo FROM member_position(m.id)),
+		  CASE WHEN EXISTS (SELECT 1 FROM member_account_openings o WHERE o.member_id = m.id AND o.state = 'opened') THEN 1 END
 		FROM members m JOIN branches b ON b.id = m.branch_id
 		LEFT JOIN credential_acts ea ON ea.id = m.email_set_by_act LEFT JOIN users eu ON eu.id = ea.actor_user_id
 		WHERE m.id = $1`, member).
 		Scan(&id, &m.MemberNumber, &m.ArgonId, &m.FullName, &m.Phone, &m.BranchCode, &status, &joined, &m.HasPin, &m.HasTrustedDevice, &enrol, &m.OpeningBalancePosted,
-			&m.Email, &setByID, &setByName, &m.EmailSetAt)
+			&m.Email, &setByID, &setByName, &m.EmailSetAt, &savings, &tier)
 	if err != nil {
 		return m, err
 	}
 	m.MemberId, m.Status, m.Enrolment = uuidOf(id), MemberSummaryStatus(status), MemberSummaryEnrolment(enrol)
+	m.SavingsKobo = magnitudeOf(savings)
+	if tier != nil {
+		t := MemberSummaryAccountTier(*tier)
+		m.AccountTier = &t
+	}
 	if setByID != nil {
 		m.EmailSetBy = &EmailSetter{UserId: uuidOf(*setByID), Name: deref(setByName)}
 	}
