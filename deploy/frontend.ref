@@ -88,4 +88,8 @@
 # GET /staff/societies, Staff & access for super admins from GET
 # /staff/accounts, onboarding from choosing a society). No new endpoint;
 # vendored spec identical to 24cadae's (read 2026-12-08).
-bb1906df0f606cf73fcd63c4873d70c2da6a2c16
+# ea4a0bd: on bb1906d, push D: the members' wallet and borrowing (wallet,
+# loan products and applications, guarantor search, guarantee requests,
+# disbursement request, repayments). Vendored spec identical to 8133f92's
+# (read 2026-12-08).
+ea4a0bde0fe66a8f4730877aa3579a0860b01979
