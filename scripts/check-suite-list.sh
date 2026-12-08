@@ -53,5 +53,19 @@ if [[ -n $twice ]]; then
   done <<<"$twice"
   fail=1
 fi
+# The restore drill runs every suite against ONE restored copy, each in its
+# own fixture range; deploy/lib.sh refuses a run past its last range. It did,
+# at the 100th suite, on the live server (2026-12-08): no CI job runs the drill,
+# so the count is checked here, with the range the test binary asserts.
+range=$(sed -nE 's/^RUN_TIER1_RANGE=([0-9]+)$/\1/p' deploy/lib.sh)
+gorange=$(sed -nE 's/^const seqRange = ([0-9_]+)$/\1/p' test/tier1/tier1_0002_test.go | tr -d _)
+if [[ -z $range || -z $gorange ]]; then
+  echo "FAILED: found no RUN_TIER1_RANGE in deploy/lib.sh or seqRange in tier1_0002_test.go (has their shape changed?)" >&2; fail=1
+elif [[ $range != "$gorange" ]]; then
+  echo "FAILED: deploy/lib.sh spaces the drill's suites $range apart, the test binary allows each $gorange" >&2; fail=1
+else
+  slots=$(( 99000000 / range )); nsuites=$(echo "$files" | wc -l)
+  ((nsuites <= slots)) || { echo "FAILED: $nsuites suites, but the restore drill has fixture ranges for $slots: narrow RUN_TIER1_RANGE and seqRange" >&2; fail=1; }
+fi
 ((fail == 0)) || exit 1
 echo "suite list: all $(echo "$files" | wc -l) suites are in the CI matrix and in mutate.sh, and nothing else is; all $(echo "$tests" | wc -l) tests belong to exactly one suite"

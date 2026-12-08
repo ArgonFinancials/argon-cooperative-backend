@@ -269,17 +269,22 @@ SQL
 #   host:   /opt/argon/bin/tier1.test (30-install-api.sh); admin is the postgres
 #           OS user over the local socket (peer auth), so it runs as postgres.
 # run_tier1 DB RUN-REGEX [SKIP-REGEX]
+RUN_TIER1_RANGE=250000
+RUN_TIER1_SLOTS=$(( 99000000 / RUN_TIER1_RANGE ))
 run_tier1() {
   local db=$1 re=$2 skip=${3:-} bin rc=0 log
   assert_scratch "$db"   # the suites write fixtures that can never be deleted
-  # Each run in one database gets its own fixture-counter range (10^6 apart:
-  # the phone fixtures have 8 digits, so 99 ranges fit), so suites sharing a
-  # restored copy never re-create each other's member numbers, phones or
-  # device tokens. The test binary FAILS a run that overflows its range
-  # (seqRange in tier1_0002_test.go). 10^7 apart allowed only 9 suites.
+  # Each run in one database gets its own fixture-counter range
+  # (RUN_TIER1_RANGE apart; the phone fixtures have 8 digits, so bases stop at
+  # 99,000,000), so suites sharing a restored copy never re-create each
+  # other's member numbers, phones or device tokens. The test binary FAILS a
+  # run that overflows its range (seqRange in tier1_0002_test.go, which must
+  # equal RUN_TIER1_RANGE). 10^6 apart allowed only 99 suites, and the 2026-12-08
+  # drill died at the 100th; scripts/check-suite-list.sh now fails CI when the
+  # suites outgrow RUN_TIER1_SLOTS.
   RUN_TIER1_N=$(( ${RUN_TIER1_N:-0} + 1 ))
-  ((RUN_TIER1_N <= 99)) || die "run_tier1: more than 99 suites against one database would overlap fixture ranges"
-  export ARGON_TEST_SEQ_BASE=$(( RUN_TIER1_N * 1000000 ))
+  ((RUN_TIER1_N <= RUN_TIER1_SLOTS)) || die "run_tier1: more than $RUN_TIER1_SLOTS suites against one database would overlap fixture ranges"
+  export ARGON_TEST_SEQ_BASE=$(( RUN_TIER1_N * RUN_TIER1_RANGE ))
   local args=(-test.run "$re" -test.count=1 -test.v)
   [[ -n $skip ]] && args+=(-test.skip "$skip")
   log=$(mktemp)

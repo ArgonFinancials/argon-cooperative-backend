@@ -182,9 +182,10 @@ func run(m *testing.M) int {
 }
 
 // seqRange: the fixture numbers one test process may use. deploy/lib.sh's
-// run_tier1 spaces the drill's suites this far apart; the phone fixtures have
-// 8 digits, so 99 ranges fit.
-const seqRange = 1_000_000
+// run_tier1 spaces the drill's suites this far apart (RUN_TIER1_RANGE, which
+// scripts/check-suite-list.sh holds equal to this); the phone fixtures have 8
+// digits, so 396 ranges fit.
+const seqRange = 250_000
 
 // ---- harness ----------------------------------------------------------------
 
