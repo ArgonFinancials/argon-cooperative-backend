@@ -20,24 +20,37 @@ func (s *server) GetSocietyRules(ctx context.Context, req GetSocietyRulesRequest
 		}
 		return GetSocietyRules404JSONResponse(notFound("society")), nil
 	}
-	out := SocietyRules{SocietyId: req.SocietyId}
-	var floor *int64
+	out, err := s.societyRules(ctx, society)
+	if err != nil {
+		return nil, err
+	}
+	return GetSocietyRules200JSONResponse(out), nil
+}
+
+// societyRules: the society's rules and their last 50 changes.
+func (s *server) societyRules(ctx context.Context, society string) (SocietyRules, error) {
+	out := SocietyRules{SocietyId: uuidOf(society)}
+	var floor, target *int64
 	var guard int64
 	if err := s.db.QueryRow(ctx, `SELECT signatures_required, withdrawal_signatures_required, write_off_signatures_required,
-		       withdrawal_request_days, account_floor_kobo, guard_threshold_kobo, id_prefix FROM societies WHERE id = $1`, society).
+		       withdrawal_request_days, account_floor_kobo, guard_threshold_kobo, id_prefix, monthly_target_kobo FROM societies WHERE id = $1`, society).
 		Scan(&out.SignaturesRequired, &out.WithdrawalSignaturesRequired, &out.WriteOffSignaturesRequired,
-			&out.WithdrawalRequestDays, &floor, &guard, &out.ArgonIdPrefix); err != nil {
-		return nil, err
+			&out.WithdrawalRequestDays, &floor, &guard, &out.ArgonIdPrefix, &target); err != nil {
+		return out, err
 	}
 	if floor != nil {
 		f := magnitudeOf(*floor)
 		out.AccountFloorKobo = &f
 	}
+	if target != nil {
+		t := magnitudeOf(*target)
+		out.MonthlyTargetKobo = &t
+	}
 	out.GuardThresholdKobo = magnitudeOf(guard)
 	rows, err := s.db.Query(ctx, `SELECT setting, old_value, new_value, resolution_ref, resolution_date, reason, at
 		  FROM society_settings_log WHERE society_id = $1 ORDER BY at DESC, id DESC LIMIT 50`, society)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer rows.Close()
 	out.Changes = make([]struct {
@@ -61,17 +74,14 @@ func (s *server) GetSocietyRules(ctx context.Context, req GetSocietyRulesRequest
 		}{}
 		var d *time.Time
 		if err := rows.Scan(&c.Setting, &c.OldValue, &c.NewValue, &c.ResolutionRef, &d, &c.Reason, &c.At); err != nil {
-			return nil, err
+			return out, err
 		}
 		if d != nil {
 			c.ResolutionDate = &openapi_types.Date{Time: *d}
 		}
 		out.Changes = append(out.Changes, c)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return GetSocietyRules200JSONResponse(out), nil
+	return out, rows.Err()
 }
 
 func (s *server) FindGuarantorCandidates(ctx context.Context, req FindGuarantorCandidatesRequestObject) (FindGuarantorCandidatesResponseObject, error) {

@@ -55,14 +55,26 @@ func (f *fakeAPI) GetSocietyRules(ctx context.Context, req api.GetSocietyRulesRe
 	if !ok {
 		return api.GetSocietyRules404JSONResponse{Code: "not_found", Message: "no such society"}, nil
 	}
-	out := api.SocietyRules{SocietyId: req.SocietyId, Changes: []ruleChange{}}
-	var floor *int64
+	out, err := f.refRules(ctx, society)
+	if err != nil {
+		return nil, err
+	}
+	return api.GetSocietyRules200JSONResponse(out), nil
+}
+
+func (f *fakeAPI) refRules(ctx context.Context, society string) (api.SocietyRules, error) {
+	out := api.SocietyRules{SocietyId: uuidOf(society), Changes: []ruleChange{}}
+	var floor, target *int64
 	var guard int64
 	if err := f.db.QueryRow(ctx, `SELECT signatures_required, withdrawal_signatures_required, write_off_signatures_required,
-		       withdrawal_request_days, account_floor_kobo, guard_threshold_kobo, id_prefix FROM societies WHERE id = $1`, society).
+		       withdrawal_request_days, account_floor_kobo, guard_threshold_kobo, id_prefix, monthly_target_kobo FROM societies WHERE id = $1`, society).
 		Scan(&out.SignaturesRequired, &out.WithdrawalSignaturesRequired, &out.WriteOffSignaturesRequired,
-			&out.WithdrawalRequestDays, &floor, &guard, &out.ArgonIdPrefix); err != nil {
-		return nil, err
+			&out.WithdrawalRequestDays, &floor, &guard, &out.ArgonIdPrefix, &target); err != nil {
+		return out, err
+	}
+	if target != nil {
+		v := api.Magnitude(strconv.FormatInt(*target, 10))
+		out.MonthlyTargetKobo = &v
 	}
 	if floor != nil {
 		v := api.Magnitude(strconv.FormatInt(*floor, 10))
@@ -70,26 +82,26 @@ func (f *fakeAPI) GetSocietyRules(ctx context.Context, req api.GetSocietyRulesRe
 	}
 	out.GuardThresholdKobo = api.Magnitude(strconv.FormatInt(guard, 10))
 	if f.brk == "rules_changes_missing" {
-		return api.GetSocietyRules200JSONResponse(out), nil
+		return out, nil
 	}
 	rows, err := f.db.Query(ctx, `SELECT setting, old_value, new_value, resolution_ref, resolution_date, reason, at
 		  FROM society_settings_log WHERE society_id = $1 ORDER BY at DESC, id DESC LIMIT 50`, society)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c ruleChange
 		var d *time.Time
 		if err := rows.Scan(&c.Setting, &c.OldValue, &c.NewValue, &c.ResolutionRef, &d, &c.Reason, &c.At); err != nil {
-			return nil, err
+			return out, err
 		}
 		if d != nil {
 			c.ResolutionDate = &openapi_types.Date{Time: *d}
 		}
 		out.Changes = append(out.Changes, c)
 	}
-	return api.GetSocietyRules200JSONResponse(out), rows.Err()
+	return out, rows.Err()
 }
 
 func (f *fakeAPI) FindGuarantorCandidates(ctx context.Context, req api.FindGuarantorCandidatesRequestObject) (api.FindGuarantorCandidatesResponseObject, error) {

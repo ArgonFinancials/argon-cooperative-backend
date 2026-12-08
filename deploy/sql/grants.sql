@@ -599,5 +599,17 @@ END $$;
 -- operator's and staff's SECURITY DEFINER setters alone.
 GRANT SELECT (id, society_id, setting, old_value, new_value, resolution_ref, resolution_date, reason, at) ON society_settings_log TO argon_app;
 
+-- 0064: THE MONTHLY TARGET. The app writes a signatory's change and an
+-- officer's reminders on their acts (their columns; the database fills the
+-- month, the day and the shortfall, and moves the target itself); it reads
+-- reminders for the member's notifications and the officers' month.
+DO $$
+BEGIN
+  IF to_regclass('public.contribution_reminders') IS NOT NULL THEN
+    GRANT INSERT (act_id, society_id, new_kobo, reason) ON monthly_target_changes TO argon_app;
+    GRANT SELECT, INSERT (act_id, society_id, member_id, month, on_day, target_kobo, shortfall_kobo) ON contribution_reminders TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

@@ -52,13 +52,14 @@ components:
         id: { type: string, description: "The record it comes from: unique within its kind." }
         kind:
           type: string
-          enum: [money_in, money_out, withdrawal_signed, withdrawal_failed, account_opened, account_not_opened, pin_changed, device_removed]
+          enum: [money_in, money_out, withdrawal_signed, withdrawal_failed, account_opened, account_not_opened, pin_changed, device_removed, contribution_reminder]
           description: |
             money_in: money credited to their savings from VFD (0058). money_out: a withdrawal VFD paid.
             withdrawal_signed: a signatory signed their withdrawal (detail: the post). withdrawal_failed:
             VFD did not pay it; the money is back in their savings. account_opened / account_not_opened:
             the answer to their own VFD account request (detail: VFD's words when not opened).
             pin_changed: detail by_you or reset_by_your_society. device_removed: they removed one of their devices.
+            contribution_reminder: their society reminds them of this month's target (0064; amount: what is still to pay; detail: the month, YYYY-MM).
         at: { type: string, format: date-time }
         societyName: { type: string, nullable: true }
         amountKobo:
@@ -334,7 +335,7 @@ components:
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
-             loan_application, loan_prepayment, wallet_withdrawal]
+             loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder]
 
     ProposePeriodClose:
       type: object
@@ -1752,7 +1753,7 @@ components:
     SocietyRules:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
-                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, changes]
+                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes]
       description: |
         The society's rules as the database holds them, for its officers. Set by
         Argon staff or the operator on the society's resolution (0014, 0051);
@@ -1771,6 +1772,10 @@ components:
           description: "The large-withdrawal threshold (0001)."
           allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
+        monthlyTargetKobo:
+          nullable: true
+          description: "What each member is to contribute a month (0064); null until set."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         changes:
           type: array
           description: "The last 50 changes, newest first."
@@ -1822,6 +1827,70 @@ components:
         period: { type: string, description: "YYYY-MM for a month, YYYY-MM-DD for today." }
         amountKobo: { type: string, pattern: '^-?[0-9]+$', description: "Kobo; negative only if reversals exceed contributions in it." }
         count: { type: integer, minimum: 0 }
+
+    SetMonthlyTarget:
+      type: object
+      additionalProperties: false
+      required: [targetKobo, reason, pinProofId]
+      properties:
+        targetKobo: { $ref: '#/components/schemas/Magnitude' }
+        reason: { type: string, minLength: 10, maxLength: 500, description: "Why it changes, in words the members read." }
+        pinProofId: { type: string, format: uuid, description: "The signatory's own proof, minted for monthly_target." }
+
+    ContributionMonth:
+      type: object
+      required: [societyId, month, targetKobo, paidCount, shortCount, members]
+      description: |
+        The month's contributions per active member (0064), by value date, net
+        of reversals. With a target, met is paid at least the target; with
+        none, met is paid anything at all.
+      properties:
+        societyId: { type: string, format: uuid }
+        month: { type: string, description: "YYYY-MM." }
+        targetKobo:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        paidCount: { type: integer, description: "Members who met it." }
+        shortCount: { type: integer, description: "Members who did not." }
+        members:
+          type: array
+          description: "Short first, then by name."
+          items:
+            type: object
+            required: [memberId, fullName, memberNumber, paidKobo, met, remindedToday]
+            properties:
+              memberId: { type: string, format: uuid }
+              fullName: { type: string }
+              memberNumber: { type: string }
+              paidKobo: { type: string, pattern: '^-?[0-9]+$' }
+              met: { type: boolean }
+              remindedToday: { type: boolean }
+
+    SendReminders:
+      type: object
+      additionalProperties: false
+      required: [pinProofId]
+      properties:
+        pinProofId: { type: string, format: uuid, description: "The officer's own proof, minted for contribution_reminder." }
+
+    RemindersSent:
+      type: object
+      required: [month, reminded, alreadyRemindedToday]
+      properties:
+        month: { type: string, description: "YYYY-MM." }
+        reminded: { type: integer, description: "Members reminded now, in the app." }
+        alreadyRemindedToday: { type: integer, description: "Members short but already reminded today: not reminded again." }
+
+    MemberTarget:
+      type: object
+      required: [memberId, month, targetKobo, paidKobo]
+      properties:
+        memberId: { type: string, format: uuid }
+        month: { type: string, description: "YYYY-MM." }
+        targetKobo:
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        paidKobo: { type: string, pattern: '^-?[0-9]+$', description: "Contributed this month, by value date, net of reversals." }
 
     MemberWallet:
       type: object
@@ -2921,7 +2990,7 @@ components:
       additionalProperties: false
       required: [setting, value, resolutionRef, resolutionDate, reason, pinProofId]
       properties:
-        setting: { type: string, enum: [withdrawal_quorum, write_off_quorum, signature_count, account_floor, guard_threshold] }
+        setting: { type: string, enum: [withdrawal_quorum, write_off_quorum, signature_count, account_floor, guard_threshold, monthly_target] }
         value: { type: string, pattern: '^[0-9]+$', description: "A count for the quorums; kobo for account_floor and guard_threshold." }
         resolutionRef: { type: string, minLength: 1, maxLength: 200 }
         resolutionDate: { type: string, format: date }
@@ -4221,6 +4290,113 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "The database's refusal, its name as the code: prepay_positive, prepay_within_owed, prepay_within_withdrawable, prepay_not_ahead_of_terms, account_floor_unset, loan_repaid_after_disbursement, loan_written_off; the message carries the figures."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/monthly-target:
+    put:
+      operationId: setMonthlyTarget
+      x-argon-built: true
+      summary: A signatory changes the society's monthly contribution target, on their own PIN, with a reason
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SetMonthlyTarget' } } }
+      responses:
+        '200':
+          description: Changed; the rules now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/SocietyRules' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required; not_a_signatory (an officer who does not sign)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "monthly_target_positive, monthly_target_reason."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/contributions/month:
+    get:
+      operationId: getContributionMonth
+      x-argon-built: true
+      summary: Who has paid this month's target and who is short, for the society's officers
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: month, in: query, required: false, schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }, description: "YYYY-MM; default this month (Lagos)." }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ContributionMonth' } } }
+        '400':
+          description: "bad_request: month is not YYYY-MM."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/contribution-reminders:
+    post:
+      operationId: sendContributionReminders
+      x-argon-built: true
+      summary: An officer reminds every active member short of this month's target, in the app, on their own PIN
+      description: |
+        In the app only (2026-12-08: SMS is for money moving). Once a day at
+        most for each member; the shortfall is the database's.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SendReminders' } } }
+      responses:
+        '201':
+          description: Sent.
+          content: { application/json: { schema: { $ref: '#/components/schemas/RemindersSent' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "contribution_reminder_needs_target: the society has no monthly target."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /members/{memberId}/contribution-target:
+    get:
+      operationId: getMemberTarget
+      x-argon-built: true
+      summary: The caller's own paid this month against their society's target
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberTarget' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own record.
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

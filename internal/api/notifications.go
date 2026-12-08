@@ -41,6 +41,9 @@ feed AS (
   SELECT c.id::text, 'device_removed', c.at, NULL, NULL, NULL
     FROM credential_acts c
    WHERE c.kind = 'device_revocation' AND c.actor_user_id = $1
+  UNION ALL
+  SELECT r.id::text, 'contribution_reminder', r.at, m.society, r.shortfall_kobo, to_char(r.month, 'YYYY-MM')
+    FROM contribution_reminders r JOIN mine m ON m.id = r.member_id
 )`
 
 func (s *server) ListOwnNotifications(ctx context.Context, _ ListOwnNotificationsRequestObject) (ListOwnNotificationsResponseObject, error) {

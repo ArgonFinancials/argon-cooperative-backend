@@ -10,6 +10,7 @@
 //	notif_no_opening     the answer to their account request left out
 //	notif_no_pin         a PIN change left out
 //	notif_no_device      a removed device left out
+//	notif_no_reminder    a contribution reminder left out (0064; suite target_api)
 //	notif_unread_all     every notification counted unread, read or not
 //	notif_seen_back      an older mark moves the read mark back
 //	notif_seen_future    a mark in the future taken as given (later news hidden)
@@ -49,9 +50,11 @@ func (f *fakeAPI) notificationFeed() string {
 		"device": `SELECT c.id::text, 'device_removed', c.at, NULL, NULL, NULL
     FROM credential_acts c
    WHERE c.kind = 'device_revocation' AND c.actor_user_id = $1`,
+		"reminder": `SELECT r.id::text, 'contribution_reminder', r.at, m.society, r.shortfall_kobo, to_char(r.month, 'YYYY-MM')
+    FROM contribution_reminders r JOIN mine m ON m.id = r.member_id`,
 	}
 	var keep []string
-	for _, k := range []string{"money", "signed", "failed", "opening", "pin", "device"} {
+	for _, k := range []string{"money", "signed", "failed", "opening", "pin", "device", "reminder"} {
 		if f.brk == "notif_no_"+k {
 			continue
 		}

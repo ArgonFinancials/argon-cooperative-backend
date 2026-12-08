@@ -84,4 +84,8 @@
 # contributions for every officer (period reports, the journal), the loan
 # book with borrowers and a repaid bar, staff activity as a timeline. Its
 # session's gate 30/30.
-df7138abfba75b5f8ae643a9428af7c97bc55407
+# bb1906d: on df7138a, push C: the staff portal (sidebar, overview from
+# GET /staff/societies, Staff & access for super admins from GET
+# /staff/accounts, onboarding from choosing a society). No new endpoint;
+# vendored spec identical to 24cadae's (read 2026-12-08).
+bb1906df0f606cf73fcd63c4873d70c2da6a2c16
