@@ -335,7 +335,7 @@ components:
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
-             loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder]
+             loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin]
 
     ProposePeriodClose:
       type: object
@@ -1839,6 +1839,28 @@ components:
         period: { type: string, description: "YYYY-MM for a month, YYYY-MM-DD for today." }
         amountKobo: { type: string, pattern: '^-?[0-9]+$', description: "Kobo; negative only if reversals exceed contributions in it." }
         count: { type: integer, minimum: 0 }
+
+    SetNextOfKin:
+      type: object
+      additionalProperties: false
+      required: [fullName, phone, relationship, pinProofId]
+      properties:
+        fullName: { type: string, minLength: 1, maxLength: 200 }
+        phone: { type: string, description: "Any Nigerian form, stored as +234 E.164." }
+        relationship: { type: string, minLength: 1, maxLength: 60, description: "Free text (wife, son, brother…)." }
+        pinProofId: { type: string, format: uuid, description: "The member's own proof, minted for next_of_kin." }
+
+    MemberNextOfKin:
+      type: object
+      required: [memberId]
+      description: |
+        Who the member has named to inherit their savings (0065): from the
+        register, or as the member last changed it on their own PIN. Absent
+        when nobody is named.
+      properties:
+        memberId: { type: string, format: uuid }
+        nextOfKin: { $ref: '#/components/schemas/NextOfKin' }
+        changedAt: { type: string, format: date-time, description: "When the member last changed it; absent if never (only the register's)." }
 
     SetMonthlyTarget:
       type: object
@@ -4409,6 +4431,54 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '404':
           description: No such member, or not the caller's own record.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /members/{memberId}/next-of-kin:
+    get:
+      operationId: getNextOfKin
+      x-argon-built: true
+      summary: Who the caller has named to inherit their savings
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberNextOfKin' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own record.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    put:
+      operationId: setNextOfKin
+      x-argon-built: true
+      summary: The member names their own next of kin, on their own PIN; every change is kept
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SetNextOfKin' } } }
+      responses:
+        '200':
+          description: Named; who is named now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberNextOfKin' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own record.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "next_of_kin_whole (a name, a Nigerian phone and a relationship); next_of_kin_member_here (the member has left)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

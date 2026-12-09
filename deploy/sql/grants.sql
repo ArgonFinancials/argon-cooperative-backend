@@ -611,5 +611,15 @@ BEGIN
   END IF;
 END $$;
 
+-- 0065: NEXT OF KIN. The app writes a member's change on their act (its
+-- columns; the database sets the time and the member's record), and reads
+-- when it last changed.
+DO $$
+BEGIN
+  IF to_regclass('public.next_of_kin_changes') IS NOT NULL THEN
+    GRANT SELECT (member_id, at), INSERT (act_id, member_id, full_name, phone, relationship) ON next_of_kin_changes TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;
