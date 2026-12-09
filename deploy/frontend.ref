@@ -104,4 +104,8 @@
 # d3b8fdf: on 03d778b, the officer reads: the six-month contributions chart,
 # savings and tier on the register, x of y guarantees in the loan book.
 # Vendored spec identical to 54cd0ad's; gate 32/32 (read 2026-12-09).
-d3b8fdfce38ecd5f50a11337d03b5bee113dd96a
+# 643218f: on d3b8fdf, every demo-only page redirects in production to its
+# nearest live screen (/admin/* to the approver portal, /platform/* to the
+# staff portal, /new-device and /recover to /sign-in). Vendored spec is
+# d1eb2e2's; gate 32/32 (read 2026-12-09).
+643218f44d21fac4f77ff0fd57c3a2b855748553
