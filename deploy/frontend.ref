@@ -108,4 +108,8 @@
 # nearest live screen (/admin/* to the approver portal, /platform/* to the
 # staff portal, /new-device and /recover to /sign-in). Vendored spec is
 # d1eb2e2's; gate 32/32 (read 2026-12-09).
-643218f44d21fac4f77ff0fd57c3a2b855748553
+# ef3a276: on 643218f, the dashboard's "Where the members stand" from
+# GET members/standing. Vendored spec identical to f51f4ef's. Gate 31/32:
+# verify-ledger stopped on the machine's network change, then passed alone
+# 42/42 on the same build (in its commit; read 2026-12-09).
+ef3a27601526ffc2c5c66bf09dd662abc1dff99a
