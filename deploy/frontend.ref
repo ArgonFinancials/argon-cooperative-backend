@@ -92,4 +92,8 @@
 # loan products and applications, guarantor search, guarantee requests,
 # disbursement request, repayments). Vendored spec identical to 8133f92's
 # (read 2026-12-08).
-ea4a0bde0fe66a8f4730877aa3579a0860b01979
+# dfb0b87: on ea4a0bd, the monthly target's first part: the
+# contribution_reminder kind in the bell and on /member/notifications, and
+# monthly_target among a society's settings. Vendored spec identical to
+# 07e7cce's (read 2026-12-09).
+dfb0b87036129e6c6d48a45caacb84913d040214
