@@ -180,3 +180,36 @@ func (s *server) GetMonthlyContributions(ctx context.Context, req GetMonthlyCont
 	out.Today = t
 	return GetMonthlyContributions200JSONResponse(out), nil
 }
+
+// GetMemberStanding: where the society's members stand on signing in, for its
+// officers. Signed in: a login code of theirs used. Details sent: a code of
+// theirs delivered (an email sent, or an SMS the provider accepted), none
+// used. Not reached: the rest. Members who have exited are not counted.
+func (s *server) GetMemberStanding(ctx context.Context, req GetMemberStandingRequestObject) (GetMemberStandingResponseObject, error) {
+	society := req.SocietyId.String()
+	if ok, err := s.officerHere(ctx, society); err != nil || !ok {
+		if err != nil {
+			return nil, err
+		}
+		return GetMemberStanding404JSONResponse(notFound("society")), nil
+	}
+	out := MemberStanding{SocietyId: req.SocietyId}
+	err := s.db.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE st = 'signed_in'),
+		       count(*) FILTER (WHERE st = 'sent'),
+		       count(*) FILTER (WHERE st = 'not_reached')
+		  FROM (SELECT CASE
+		    WHEN EXISTS (SELECT 1 FROM enrolment_codes c WHERE c.member_id = m.id AND c.used_at IS NOT NULL) THEN 'signed_in'
+		    WHEN EXISTS (SELECT 1 FROM enrolment_codes c JOIN email_sends e ON e.code_id = c.id
+		                  WHERE c.member_id = m.id AND e.outcome = 'sent')
+		      OR EXISTS (SELECT 1 FROM enrolment_codes c JOIN enrolment_sms_sends x ON x.code_id = c.id
+		                  WHERE c.member_id = m.id AND x.outcome = 'accepted') THEN 'sent'
+		    ELSE 'not_reached' END AS st
+		  FROM members m WHERE m.society_id = $1 AND m.status <> 'exited') s`, society).
+		Scan(&out.Members, &out.SignedIn, &out.DetailsSent, &out.NotReached)
+	if err != nil {
+		return nil, err
+	}
+	return GetMemberStanding200JSONResponse(out), nil
+}

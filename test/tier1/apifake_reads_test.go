@@ -188,3 +188,54 @@ func (f *fakeAPI) GetMonthlyContributions(ctx context.Context, req api.GetMonthl
 	out.Today = t
 	return api.GetMonthlyContributions200JSONResponse(out), nil
 }
+
+// GetMemberStanding, the reference. Breaks:
+//
+//	standing_any_reader          a member with no post reads it
+//	standing_issued_signed_in    a code issued counts as signed in, used or not
+//	standing_failed_sent         a failed send counts as details sent
+//	standing_exited_counted      members who exited are counted
+func (f *fakeAPI) GetMemberStanding(ctx context.Context, req api.GetMemberStandingRequestObject) (api.GetMemberStandingResponseObject, error) {
+	society := req.SocietyId.String()
+	if !f.refOfficer(ctx, society) && f.brk != "standing_any_reader" {
+		return api.GetMemberStanding404JSONResponse{Code: "not_found", Message: "no such society"}, nil
+	}
+	used := `c.used_at IS NOT NULL`
+	if f.brk == "standing_issued_signed_in" {
+		used = `true`
+	}
+	email, sms := `e.outcome = 'sent'`, `x.outcome = 'accepted'`
+	if f.brk == "standing_failed_sent" {
+		email, sms = `true`, `true`
+	}
+	exited := `m.status <> 'exited'`
+	if f.brk == "standing_exited_counted" {
+		exited = `true`
+	}
+	rows, err := f.db.Query(ctx, `SELECT
+		EXISTS (SELECT 1 FROM enrolment_codes c WHERE c.member_id = m.id AND `+used+`),
+		EXISTS (SELECT 1 FROM enrolment_codes c JOIN email_sends e ON e.code_id = c.id WHERE c.member_id = m.id AND `+email+`),
+		EXISTS (SELECT 1 FROM enrolment_codes c JOIN enrolment_sms_sends x ON x.code_id = c.id WHERE c.member_id = m.id AND `+sms+`)
+		FROM members m WHERE m.society_id = $1 AND `+exited, society)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := api.MemberStanding{SocietyId: req.SocietyId}
+	for rows.Next() {
+		var in, mailed, texted bool
+		if err := rows.Scan(&in, &mailed, &texted); err != nil {
+			return nil, err
+		}
+		out.Members++
+		switch {
+		case in:
+			out.SignedIn++
+		case mailed || texted:
+			out.DetailsSent++
+		default:
+			out.NotReached++
+		}
+	}
+	return api.GetMemberStanding200JSONResponse(out), rows.Err()
+}

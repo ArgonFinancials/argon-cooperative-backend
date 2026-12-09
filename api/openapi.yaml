@@ -1750,6 +1750,18 @@ components:
           type: array
           items: { $ref: '#/components/schemas/LoanInstalmentPosition' }
 
+    MemberStanding:
+      type: object
+      required: [societyId, members, signedIn, detailsSent, notReached]
+      description: |
+        Members who have not exited, by where they stand on signing in. Each is
+        counted once: signedIn + detailsSent + notReached = members.
+      properties:
+        societyId: { type: string, format: uuid }
+        members: { type: integer, description: "Members who have not exited." }
+        signedIn: { type: integer, description: "Have used their login details." }
+        detailsSent: { type: integer, description: "Details delivered (email sent, or SMS accepted by the provider); not yet signed in." }
+        notReached: { type: integer, description: "Never sent details, or every send failed: to follow up." }
     SocietyRules:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
@@ -5268,6 +5280,31 @@ paths:
         '200':
           description: OK.
           content: { application/json: { schema: { $ref: '#/components/schemas/SocietyRules' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/members/standing:
+    get:
+      operationId: getMemberStanding
+      x-argon-built: true
+      summary: Where the society's members stand on signing in, for its officers
+      description: |
+        Counts over the society's members who have not exited: those who have
+        signed in (their login details used); those whose details were sent
+        and delivered (an email sent, or an SMS the provider accepted) who have
+        not yet signed in; and those not reached (never sent, or every send
+        failed), whom an officer or Argon staff should follow up.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberStanding' } } }
         '401':
           description: No session, or one that is not valid.
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }

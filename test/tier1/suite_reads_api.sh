@@ -1,7 +1,8 @@
 # Suite reads_api — the redesign's reads over HTTP (2026-12-08): savings and
 # the account tier in the register; a loan's guarantees given and not
 # withdrawn; the society's rules and history for its officers; fellow members
-# to ask as guarantors; contributions by month, net of reversals. The breaks
+# to ask as guarantors; contributions by month, net of reversals; where the
+# members stand on signing in (2026-12-09). The breaks
 # are in the reference (apifake_reads_test.go, and the register's and loan
 # book's fakes). Run with --svc.
 SUITE_INCLUDE='^TestApiReads'
@@ -27,4 +28,8 @@ declare -gA SVC_TARGET_OF=(
   [candidates_unbounded]='TestApiReads04_AMemberFindsGuarantorsByNameOrNumber'
   [monthly_gross]='TestApiReads05_ContributionsByMonthNetOfReversals'
   [monthly_count_reversed]='TestApiReads05_ContributionsByMonthNetOfReversals'
+  [standing_any_reader]='TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn'
+  [standing_issued_signed_in]='TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn'
+  [standing_failed_sent]='TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn'
+  [standing_exited_counted]='TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn'
 )

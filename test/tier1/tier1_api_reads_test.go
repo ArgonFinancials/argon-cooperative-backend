@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type readsAPI struct {
@@ -212,5 +214,68 @@ func TestApiReads05_ContributionsByMonthNetOfReversals(t *testing.T) {
 	}
 	if r := w.get(t, w.borrower, "/societies/"+w.c.s.id+"/reports/monthly-contributions", nil); r.status != http.StatusNotFound {
 		t.Fatalf("SHOWN — the society's contributions to a member with no post: %d; want 404", r.status)
+	}
+}
+
+type standingView struct {
+	Members, SignedIn, DetailsSent, NotReached int
+}
+
+// codeFor: a login code for the member, written as the issuing would leave it
+// (triggers off: the issuing's own rules are its suite's), used or not, with
+// what came of sending it.
+func codeFor(t *testing.T, user, member string, used bool, email, sms string) {
+	t.Helper()
+	fixture(t, asReplica(func(x pgx.Tx) error {
+		var code string
+		if err := x.QueryRow(bg(), `INSERT INTO enrolment_codes (user_id, member_id, code_digest, delivery, used_at)
+			VALUES ($1, $2, encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'email', CASE WHEN $3 THEN now() END) RETURNING id`,
+			user, member, used).Scan(&code); err != nil {
+			return err
+		}
+		if email != "" {
+			if _, err := x.Exec(bg(), `INSERT INTO email_sends (member_id, code_id, kind, sent_to, outcome, detail)
+				VALUES ($1, CASE WHEN $2 = 'sent' THEN $3::uuid END, 'whole', 'm@example.com', $2, CASE WHEN $2 = 'failed' THEN 'bounced' END)`,
+				member, email, code); err != nil {
+				return err
+			}
+		}
+		if sms != "" {
+			if _, err := x.Exec(bg(), `INSERT INTO enrolment_sms_sends (code_id, sent_to, outcome) VALUES ($1, '+2348000000000', $2)`, code, sms); err != nil {
+				return err
+			}
+		}
+		return nil
+	}), "a login code and its sends")
+}
+
+func TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn(t *testing.T) {
+	w := newReadsAPI(t)
+	path := "/societies/" + w.c.s.id + "/members/standing"
+	var before, after standingView
+	if r := w.get(t, w.s1, path, &before); r.status != http.StatusOK {
+		t.Fatalf("NOT SHOWN — to a signatory: %d %s", r.status, r.body)
+	}
+	u, m, _ := w.namedMember(t, "Standing Signed In", "active")
+	codeFor(t, u, m, true, "failed", "") // used: signed in, whatever came of a send
+	u, m, _ = w.namedMember(t, "Standing Emailed", "active")
+	codeFor(t, u, m, false, "sent", "")
+	u, m, _ = w.namedMember(t, "Standing Texted", "active")
+	codeFor(t, u, m, false, "", "accepted")
+	u, m, _ = w.namedMember(t, "Standing Every Send Failed", "active")
+	codeFor(t, u, m, false, "failed", "refused")
+	w.namedMember(t, "Standing Never Sent", "active")
+	u, m, _ = w.namedMember(t, "Standing Exited", "exited")
+	codeFor(t, u, m, false, "failed", "")
+	r := w.get(t, w.s1, path, &after)
+	got := standingView{after.Members - before.Members, after.SignedIn - before.SignedIn, after.DetailsSent - before.DetailsSent, after.NotReached - before.NotReached}
+	if want := (standingView{5, 1, 2, 2}); r.status != http.StatusOK || got != want {
+		t.Fatalf("WRONG STANDING — five members added (one signed in, two sent details, one whose every send failed, one never sent) and one who exited: %+v more; want %+v (%d %s)", got, want, r.status, r.body)
+	}
+	if after.SignedIn+after.DetailsSent+after.NotReached != after.Members {
+		t.Fatalf("NOT EACH ONCE — %+v", after)
+	}
+	if r := w.get(t, w.borrower, path, nil); r.status != http.StatusNotFound {
+		t.Fatalf("SHOWN — to a member with no post: %d; want 404", r.status)
 	}
 }
