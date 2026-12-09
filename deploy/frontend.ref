@@ -96,4 +96,9 @@
 # contribution_reminder kind in the bell and on /member/notifications, and
 # monthly_target among a society's settings. Vendored spec identical to
 # 07e7cce's (read 2026-12-09).
-dfb0b87036129e6c6d48a45caacb84913d040214
+# 03d778b: on dfb0b87, the target screens: officers' month against the
+# target and reminders, signatories set the target, /approver/rules with the
+# settings history, a member's own target on Contribute. Vendored spec
+# identical to f44326a's (read 2026-12-09). Its gate: two runs of 29/32,
+# different suites each time, every suite passing in one (in its commit).
+03d778bfe62646c5cee731bb460ef15c7e79368d
