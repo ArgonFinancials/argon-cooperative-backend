@@ -179,10 +179,16 @@ func TestWalletWorker01_VFDs00ToTheSendIsThePaymentFromThePool(t *testing.T) {
 	if p.transfer == "" || p.sent != "accepted" {
 		t.Fatalf("NOT SENT — %+v; want a transfer VFD accepted", p)
 	}
+	// The pool is recorded once per database (0039): the fake VFD's, or, on the
+	// restore drill's copy of the live database, Argon's real one. Every send
+	// goes from the one recorded (the 2026-12-08 drill: this test wanted the
+	// fake's on a copy that had the real pool, finding 77).
+	var poolAcct, poolID string
+	fixture(t, db.QueryRow(bg(), `SELECT account_number, account_id FROM vfd_pool`).Scan(&poolAcct, &poolID), "the recorded pool")
 	for _, c := range f.all() {
-		if c.Path == "/transfer" && (vfdStr(c.Body, "reference") != vfdRef(hold) || vfdStr(c.Body, "toAccount") != w.memAcct || vfdStr(c.Body, "fromAccount") != testPoolAcct ||
-			vfdStr(c.Body, "fromSavingsId") != "P-ID" || vfdStr(c.Body, "amount") != "6000.00") {
-			t.Fatalf("WRONG TRANSFER — %v; want %s, from the pool %s (its id P-ID) to %s, 6000.00", c.Body, vfdRef(hold), testPoolAcct, w.memAcct)
+		if c.Path == "/transfer" && (vfdStr(c.Body, "reference") != vfdRef(hold) || vfdStr(c.Body, "toAccount") != w.memAcct || vfdStr(c.Body, "fromAccount") != poolAcct ||
+			vfdStr(c.Body, "fromSavingsId") != poolID || vfdStr(c.Body, "amount") != "6000.00") {
+			t.Fatalf("WRONG TRANSFER — %v; want %s, from the recorded pool %s (its id %s) to %s, 6000.00", c.Body, vfdRef(hold), poolAcct, poolID, w.memAcct)
 		}
 	}
 	if p.outcome != "paid" || !p.posted {
