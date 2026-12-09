@@ -101,4 +101,7 @@
 # settings history, a member's own target on Contribute. Vendored spec
 # identical to f44326a's (read 2026-12-09). Its gate: two runs of 29/32,
 # different suites each time, every suite passing in one (in its commit).
-03d778bfe62646c5cee731bb460ef15c7e79368d
+# d3b8fdf: on 03d778b, the officer reads: the six-month contributions chart,
+# savings and tier on the register, x of y guarantees in the loan book.
+# Vendored spec identical to 54cd0ad's; gate 32/32 (read 2026-12-09).
+d3b8fdfce38ecd5f50a11337d03b5bee113dd96a
