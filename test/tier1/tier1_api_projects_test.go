@@ -1,0 +1,113 @@
+//go:build tier1
+
+// ACCEPTANCE TESTS — PROJECTS OVER HTTP (0066, 2026-12-09). An officer opens
+// one; the society's members see it and move their savings into it, each
+// seeing their own part; refusals are named; past its deadline it reads
+// lapsed, and refunded once the refund has run.
+package tier1
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+)
+
+type projectAPI struct {
+	*projWorld
+	api *mapi
+}
+
+type projectView struct {
+	Id              string `json:"id"`
+	State           string `json:"state"`
+	CommittedKobo   string `json:"committedKobo"`
+	MyCommittedKobo string `json:"myCommittedKobo"`
+	Members         int    `json:"members"`
+}
+
+func newProjectAPI(t *testing.T) *projectAPI {
+	t.Helper()
+	return &projectAPI{projWorld: newProjWorld(t), api: &mapi{srv: apiServer(t)}}
+}
+
+func (w *projectAPI) call(t *testing.T, method, user, path string, body any, v any) resp {
+	t.Helper()
+	r := w.api.onTok(t, method, signIn(t, user), path, body)
+	if v != nil {
+		json.Unmarshal(r.body, v)
+	}
+	return r
+}
+
+func (w *projectAPI) openVia(t *testing.T, user string, v any) resp {
+	t.Helper()
+	var deadline string
+	fixture(t, db.QueryRow(bg(), `SELECT (lagos_today() + 30)::text`).Scan(&deadline), "a deadline")
+	return w.call(t, http.MethodPost, user, "/societies/"+w.c.s.id+"/projects",
+		map[string]any{"name": "Rice for December", "description": "Bags of rice", "targetKobo": "1000000", "deadline": deadline,
+			"pinProofId": stepUp(t, user, "project_open")}, v)
+}
+
+func (w *projectAPI) commitVia(t *testing.T, user, project, kobo string, v any) resp {
+	t.Helper()
+	return w.call(t, http.MethodPost, user, "/projects/"+project+"/commitments",
+		map[string]any{"amountKobo": kobo, "pinProofId": stepUp(t, user, "project_commitment")}, v)
+}
+
+func TestApiProject01_AnOfficerOpensAndTheSocietySeesIt(t *testing.T) {
+	w := newProjectAPI(t)
+	var p projectView
+	if r := w.openVia(t, w.s1, &p); r.status != http.StatusCreated || p.State != "open" || p.Id == "" {
+		t.Fatalf("NOT OPENED — the treasurer opens a project: %d %s; want 201, open", r.status, r.body)
+	}
+	var list struct {
+		Projects []projectView `json:"projects"`
+	}
+	if r := w.call(t, http.MethodGet, w.borrower, "/societies/"+w.c.s.id+"/projects", nil, &list); r.status != http.StatusOK ||
+		len(list.Projects) != 1 || list.Projects[0].Id != p.Id {
+		t.Fatalf("NOT SEEN — a member lists the society's projects: %d %s; want 200, the one project", r.status, r.body)
+	}
+	outsider := w.c.s.user("Not a member")
+	if r := w.call(t, http.MethodGet, outsider, "/societies/"+w.c.s.id+"/projects", nil, nil); r.status != http.StatusNotFound {
+		t.Fatalf("FOUND — someone outside the society lists its projects: %d %s; want 404", r.status, r.body)
+	}
+	if r := w.openVia(t, w.borrower, nil); r.status != http.StatusNotFound {
+		t.Fatalf("FOUND — a member with no post opens a project: %d %s; want 404", r.status, r.body)
+	}
+}
+
+func TestApiProject02_AMemberCommitsAndSeesTheirOwnPart(t *testing.T) {
+	w := newProjectAPI(t)
+	p := w.project(t)
+	var after projectView
+	if r := w.commitVia(t, w.borrower, p, "300000", &after); r.status != http.StatusOK || after.CommittedKobo != "300000" ||
+		after.MyCommittedKobo != "300000" || after.Members != 1 {
+		t.Fatalf("NOT COMMITTED — the borrower commits ₦3,000: %d %s; want 200, 300000 in, theirs 300000, one member", r.status, r.body)
+	}
+	var seen projectView
+	if r := w.call(t, http.MethodGet, w.g1, "/projects/"+p, nil, &seen); r.status != http.StatusOK || seen.CommittedKobo != "300000" || seen.MyCommittedKobo != "0" {
+		t.Fatalf("WRONG — another member reads the project: %d %s; want 200, 300000 in, theirs 0", r.status, r.body)
+	}
+	if r := w.commitVia(t, w.borrower, p, "800000", nil); r.status != http.StatusUnprocessableEntity || codeOf(r) != "project_commit_within_target" {
+		t.Fatalf("NOT NAMED — more than the project still needs: %d %s; want 422 project_commit_within_target", r.status, r.body)
+	}
+}
+
+func TestApiProject03_PastItsDeadlineItSaysWhatHappened(t *testing.T) {
+	w := newProjectAPI(t)
+	p := w.project(t)
+	accepted(t, w.commit(t, w.borrower, "project_commitment", p, 300000, false), "the borrower commits ₦3,000")
+	lapse(t, p)
+	var v projectView
+	if r := w.call(t, http.MethodGet, w.borrower, "/projects/"+p, nil, &v); r.status != http.StatusOK || v.State != "lapsed" {
+		t.Fatalf("WRONG — a project past its deadline, before the refund: %d %s; want lapsed", r.status, r.body)
+	}
+	var n int
+	fixture(t, db.QueryRow(bg(), `SELECT project_refund_expired($1)`, w.c.s.id).Scan(&n), "the refund")
+	if r := w.call(t, http.MethodGet, w.borrower, "/projects/"+p, nil, &v); r.status != http.StatusOK || v.State != "refunded" || v.MyCommittedKobo != "0" {
+		t.Fatalf("WRONG — after the refund: %d %s; want refunded, theirs 0", r.status, r.body)
+	}
+	if r := w.commitVia(t, w.borrower, p, "100000", nil); r.status != http.StatusUnprocessableEntity || codeOf(r) != "project_commit_open" {
+		t.Fatalf("NOT NAMED — committing after the deadline: %d %s; want 422 project_commit_open", r.status, r.body)
+	}
+}

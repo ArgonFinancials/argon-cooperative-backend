@@ -621,5 +621,21 @@ BEGIN
   END IF;
 END $$;
 
+-- 0066: PROJECTS. The app writes a project on an officer's act (its columns;
+-- the database times it) and commits a member's savings only through
+-- project_commit, on the member's act; it reads projects, refunds and the
+-- sums. The wallet worker runs the refund of projects past their deadline.
+DO $$
+BEGIN
+  IF to_regclass('public.projects') IS NOT NULL THEN
+    GRANT SELECT, INSERT (act_id, society_id, name, description, target_kobo, deadline) ON projects TO argon_app;
+    GRANT SELECT ON project_refunds TO argon_app;
+    GRANT EXECUTE ON FUNCTION project_commit(uuid, uuid, bigint), project_member_kobo(uuid, uuid), project_committed_kobo(uuid) TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT EXECUTE ON FUNCTION project_refund_expired(uuid) TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

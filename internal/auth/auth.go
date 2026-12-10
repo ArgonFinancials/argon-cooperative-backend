@@ -178,6 +178,8 @@ const (
 	ActMonthlyTarget         ActKind = "monthly_target"              // 0064: a signatory changing the society's monthly target
 	ActContributionReminder  ActKind = "contribution_reminder"       // 0064: an officer reminding members short this month
 	ActNextOfKin             ActKind = "next_of_kin"                 // 0065: a member naming their own next of kin
+	ActProjectOpen           ActKind = "project_open"                // 0066: an officer opening a project
+	ActProjectCommitment     ActKind = "project_commitment"          // 0066: a member committing savings to a project
 )
 
 // ActKinds is every kind a proof can be minted for: credential_acts.kind.
@@ -193,7 +195,7 @@ var ActKinds = []ActKind{ActLedgerBatch, ActPinChange, ActMemberReset, ActPhoneC
 	ActEnrolmentIssue, ActMemberRegister, ActPaymentResolution, ActMemberEmail, ActMemberStatus,
 	ActMemberBankAccount, ActBankNameConfirmation, ActDisputeCorrection, ActDisputeDecision, ActEntryCorrection, ActEntryDecision, ActPeriodClose, ActPeriodCloseDecision,
 	ActStaffAssignment, ActStaffUnassignment, ActSocietyFounding, ActFoundingOfficer, ActSocietySetting, ActMemberVfdAccount, ActDeviceRevocation,
-	ActLoanApplication, ActLoanPrepayment, ActWalletWithdrawal, ActMonthlyTarget, ActContributionReminder, ActNextOfKin}
+	ActLoanApplication, ActLoanPrepayment, ActWalletWithdrawal, ActMonthlyTarget, ActContributionReminder, ActNextOfKin, ActProjectOpen, ActProjectCommitment}
 
 // Proof is a minted step-up. Its id is what the act names; it is spent by the
 // act, inside the act's own transaction, and by nothing else.

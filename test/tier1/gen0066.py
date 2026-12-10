@@ -1,0 +1,80 @@
+# Run from the repo root:  python3 test/tier1/gen0066.py .
+# Generates test/tier1/0066_interface.sql (M0) and test/tier1/mutants_0066/*.sql
+# from migrations/0066_projects.up.sql.
+#
+# M0 is the migration with every refusal made a no-op (auth_refuse -> m0_ignore):
+# the tables, the account and the moves exist, so the control can commit; no
+# rule refuses anything. Each mutant undoes M0 and applies the real migration
+# with one rule broken.
+import os, sys
+REPO = sys.argv[1]
+src = open(os.path.join(REPO, "migrations/0066_projects.up.sql"), encoding="utf-8").read()
+body = src[src.index("BEGIN;"):]
+
+def rep(t, old, new, name):
+    if t.count(old) != 1:
+        sys.exit(f"{name}: {t.count(old)} matches for {old[:80]!r}")
+    return t.replace(old, new)
+
+COMMIT_SAVINGS = "    SELECT e, id, p_amount, m FROM accounts WHERE society_id = pr.society_id AND role = 'member_savings';"
+REFUND_SAVINGS = "        SELECT e, id, -mm.k, mm.member_id FROM accounts WHERE society_id = pr.society_id AND role = 'member_savings';"
+R = {
+ "open_anyone": [("  IF NOT person_holds_post(a.actor_user_id, NEW.society_id) THEN", "  IF false THEN")],
+ "deadline_any": [("  IF NEW.deadline IS NULL OR NEW.deadline <= lagos_today() OR NEW.deadline > lagos_today() + 366 THEN", "  IF NEW.deadline IS NULL THEN")],
+ "callers_time": [("  NEW.opened_at := auth_now();\n", "")],
+ "commit_exited": [("AND user_id = a.actor_user_id AND status = 'active';", "AND user_id = a.actor_user_id;")],
+ "commit_any_time": [("    PERFORM auth_refuse('project_commit_same_transaction'", "    NULL; -- ('project_commit_same_transaction'")],
+ "commit_over_target": [("  IF p_amount > v_left THEN", "  IF false THEN")],
+ "commit_over_withdrawable": [("  IF p_amount > pos.withdrawable_kobo THEN", "  IF false THEN")],
+ "commit_after_deadline": [("  IF pr.deadline < lagos_today() OR EXISTS (SELECT 1 FROM project_refunds WHERE project_id = pr.id) THEN",
+                            "  IF EXISTS (SELECT 1 FROM project_refunds WHERE project_id = pr.id) THEN")],
+ "commit_not_savings": [(COMMIT_SAVINGS, COMMIT_SAVINGS.replace("'member_savings'", "'member_wallet'"))],
+ "refund_early": [("             WHERE p.deadline < lagos_today()\n", "             WHERE p.deadline < lagos_today() + 400\n")],
+ "refund_funded": [("               AND project_committed_kobo(p.id) < p.target_kobo\n", "")],
+ "refund_to_wallet": [(REFUND_SAVINGS, REFUND_SAVINGS.replace("'member_savings'", "'member_wallet'"))],
+ "project_line_anywhere": [("  IF r = 'member_project' AND (SELECT kind FROM ledger_entries WHERE id = NEW.entry_id) IS DISTINCT FROM 'project_funding' THEN",
+                            "  IF false THEN")],
+ "editable": [("CREATE TRIGGER projects_immutable BEFORE UPDATE OR DELETE ON projects FOR EACH ROW EXECUTE FUNCTION project_immutable();\n", "")],
+ # Over-strict, for the control: nobody may commit.
+ "c_nobody_commits": [("  IF m IS NULL THEN\n    PERFORM auth_refuse('project_commit_by_member'", "  IF true THEN\n    PERFORM auth_refuse('project_commit_by_member'")],
+}
+
+ignore = ("CREATE FUNCTION m0_ignore(p_code TEXT, p_message TEXT) RETURNS void LANGUAGE sql AS $$ SELECT NULL::void $$;\n")
+m0body = body.replace("BEGIN;\n", "BEGIN;\n" + ignore, 1).replace("PERFORM auth_refuse(", "PERFORM m0_ignore(")
+m0 = ('-- 0066\'s INTERFACE: "M0" for suite 0066, GENERATED (gen0066.py): the\n'
+      '-- migration with every refusal a no-op; no rule refuses.\n' + m0body)
+open(os.path.join(REPO, "test/tier1/0066_interface.sql"), "w", encoding="utf-8", newline="\n").write(m0)
+
+out = os.path.join(REPO, "test/tier1/mutants_0066")
+os.makedirs(out, exist_ok=True)
+for f in os.listdir(out):
+    os.remove(os.path.join(out, f))
+undo = """BEGIN;
+DROP FUNCTION project_refund_expired(UUID);
+DROP FUNCTION project_commit(UUID, UUID, BIGINT);
+DROP FUNCTION project_committed_kobo(UUID);
+DROP FUNCTION project_member_kobo(UUID, UUID);
+ALTER TABLE ledger_entries DROP CONSTRAINT entry_names_actor_or_vfd;
+ALTER TABLE ledger_entries ADD CONSTRAINT entry_names_actor_or_vfd
+  CHECK ((actor_user_id IS NULL) = (vfd_outcome_id IS NOT NULL OR vfd_inflow_id IS NOT NULL OR loan_collection_id IS NOT NULL));
+ALTER TABLE ledger_entries DROP CONSTRAINT project_funding_names_project;
+DROP INDEX ledger_entries_project;
+ALTER TABLE ledger_entries DROP COLUMN project_refund_id;
+ALTER TABLE ledger_entries DROP COLUMN project_id;
+DROP TABLE project_refunds;
+DROP TABLE projects;
+DROP FUNCTION project_admissible();
+DROP FUNCTION project_immutable();
+DELETE FROM accounts WHERE role = 'member_project';
+DELETE FROM standard_chart WHERE code = '2301';
+DROP FUNCTION m0_ignore(TEXT, TEXT);
+"""
+mbody = body.replace("BEGIN;\n", undo, 1)
+for name, edits in R.items():
+    t = mbody
+    for old, new in edits:
+        t = rep(t, old, new, name)
+    fn = name if name.startswith("c_") else "m_" + name
+    open(os.path.join(out, fn + ".sql"), "w", encoding="utf-8", newline="\n").write(
+        f"-- 0066 mutant {name}, GENERATED by gen0066.py. Applied over 0066_interface.sql, which it undoes first.\n" + t)
+print("ok", len(R), "mutants")

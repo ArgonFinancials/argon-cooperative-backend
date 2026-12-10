@@ -335,7 +335,8 @@ components:
              dispute_correction_decision, entry_correction, entry_correction_decision,
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
-             loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin]
+             loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin,
+             project_open, project_commitment]
 
     ProposePeriodClose:
       type: object
@@ -1377,7 +1378,7 @@ components:
     AccountRole:
       type: string
       description: What an account IS, independent of its society-specific code (0004).
-      enum: [member_savings, member_wallet, member_loan, bank, charges_partner,
+      enum: [member_savings, member_wallet, member_loan, member_project, bank, charges_partner,
              charges_margin, migration_control, general, loan_loss, loan_recovery_income,
              charges_vat, statutory_levy_payable, loan_interest_income]
 
@@ -1839,6 +1840,54 @@ components:
         period: { type: string, description: "YYYY-MM for a month, YYYY-MM-DD for today." }
         amountKobo: { type: string, pattern: '^-?[0-9]+$', description: "Kobo; negative only if reversals exceed contributions in it." }
         count: { type: integer, minimum: 0 }
+
+    Project:
+      type: object
+      required: [id, societyId, name, description, targetKobo, committedKobo, myCommittedKobo, members, deadline, state, openedAt]
+      description: |
+        A group purchase members fund from their savings (0066). committedKobo
+        is what members have put in; myCommittedKobo the caller's own part.
+        state: open (taking money), funded (reached its target; awaiting the
+        signatories' payout), lapsed (deadline passed unfunded; the refund is
+        on its way), refunded (everyone's money is back in their savings).
+      properties:
+        id: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        targetKobo: { $ref: '#/components/schemas/Magnitude' }
+        committedKobo: { $ref: '#/components/schemas/Magnitude' }
+        myCommittedKobo: { $ref: '#/components/schemas/Magnitude' }
+        members: { type: integer, description: "How many members have money in it." }
+        deadline: { type: string, format: date, description: "The last day it takes money (Lagos)." }
+        state: { type: string, enum: [open, funded, lapsed, refunded] }
+        openedAt: { type: string, format: date-time }
+
+    ProjectList:
+      type: object
+      required: [societyId, projects]
+      properties:
+        societyId: { type: string, format: uuid }
+        projects: { type: array, items: { $ref: '#/components/schemas/Project' }, description: "Newest first." }
+
+    OpenProject:
+      type: object
+      additionalProperties: false
+      required: [name, targetKobo, deadline, pinProofId]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 2000 }
+        targetKobo: { $ref: '#/components/schemas/Magnitude' }
+        deadline: { type: string, format: date, description: "After today, within a year." }
+        pinProofId: { type: string, format: uuid, description: "The officer's own proof, minted for project_open." }
+
+    CommitToProject:
+      type: object
+      additionalProperties: false
+      required: [amountKobo, pinProofId]
+      properties:
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        pinProofId: { type: string, format: uuid, description: "The member's own proof, minted for project_commitment." }
 
     SetNextOfKin:
       type: object
@@ -4479,6 +4528,104 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "next_of_kin_whole (a name, a Nigerian phone and a relationship); next_of_kin_member_here (the member has left)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/projects:
+    get:
+      operationId: listProjects
+      x-argon-built: true
+      summary: The society's projects, for its members and officers
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: "OK."
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProjectList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such society, or one the caller is not a member or officer of."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    post:
+      operationId: openProject
+      x-argon-built: true
+      summary: An officer opens a project, on their own PIN
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/OpenProject' } } }
+      responses:
+        '201':
+          description: "Opened."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such society, or one the caller holds no current post in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "project_named, project_target_positive, project_deadline_ahead."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /projects/{projectId}:
+    get:
+      operationId: getProject
+      x-argon-built: true
+      summary: One project, with the caller's own part
+      security: [{ session: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: "OK."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such project, or one in a society the caller is not in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /projects/{projectId}/commitments:
+    post:
+      operationId: commitToProject
+      x-argon-built: true
+      summary: A member moves money from their own savings into a project, on their own PIN
+      security: [{ session: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CommitToProject' } } }
+      responses:
+        '200':
+          description: "Committed; the project now."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such project, or one in a society the caller is not in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "project_commit_open (deadline passed), project_commit_within_target, project_commit_within_withdrawable, project_commit_positive, project_commit_by_member (not an active member), account_floor_unset."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

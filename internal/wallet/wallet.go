@@ -83,6 +83,9 @@ type Round struct {
 	// Collected: loan instalments taken from borrowers' savings on their due
 	// dates (0060); one not covered is left missed, and taken when it is.
 	Collected int
+	// Refunded: projects whose deadline passed unfunded, everyone's money
+	// back in their savings (0066).
+	Refunded int
 }
 
 type Config struct {
@@ -181,6 +184,11 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 	// deposits are credited, so a deposit that covers an instalment counts.
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {
 		return r, fmt.Errorf("wallet: collecting loan instalments due: %w", err)
+	}
+	// Projects past their deadline unfunded give every member's money back
+	// to their savings (0066).
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT project_refund_expired(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Refunded); err != nil {
+		return r, fmt.Errorf("wallet: refunding projects past their deadline: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err
