@@ -112,4 +112,10 @@
 # GET members/standing. Vendored spec identical to f51f4ef's. Gate 31/32:
 # verify-ledger stopped on the machine's network change, then passed alone
 # 42/42 on the same build (in its commit; read 2026-12-09).
-ef3a27601526ffc2c5c66bf09dd662abc1dff99a
+# 0ea6de4 (2026-12-10): next of kin at /member/me/kin (GET/PUT
+# members/{id}/next-of-kin, 0065), the officers' portal reworked for tablet
+# and desktop and restyled; member_project labelled in the books view.
+# Vendored spec identical to a24ab8c's. Gate 31/32: shared-docs stopped on
+# 0066 landing mid-run, then passed after re-vendoring with the client
+# check, typecheck and 419 unit tests (browser suites not rerun).
+0ea6de4be5bbe197d7f14e090e004b0dc951adee
