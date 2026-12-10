@@ -32,23 +32,42 @@ const projectSelect = `
 	                               JOIN accounts a ON a.id = l.account_id
 	                              WHERE e.project_id = p.id AND a.role = 'member_project'
 	                              GROUP BY l.member_id HAVING sum(l.amount_kobo) < 0) x),
-	       p.deadline, EXISTS (SELECT 1 FROM project_refunds r WHERE r.project_id = p.id), p.deadline < lagos_today(), p.opened_at
-	  FROM projects p`
+	       p.deadline, EXISTS (SELECT 1 FROM project_refunds r WHERE r.project_id = p.id), p.deadline < lagos_today(), p.opened_at,
+	       project_payout_open(p.id), EXISTS (SELECT 1 FROM ledger_entries e WHERE e.project_id = p.id AND e.hold_id IS NOT NULL),
+	       (SELECT r.id::text FROM approval_requests r WHERE r.project_id = p.id ORDER BY r.raised_at DESC, r.id LIMIT 1),
+	       py.account_number, py.bank_code, py.payee_name, py.checked, py.found, py.vfd_name, py.recorded_at
+	  FROM projects p LEFT JOIN project_payee_current py ON py.project_id = p.id`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var p Project
 	var target, committed, mine int64
 	var deadline time.Time
-	var refunded, lapsed bool
+	var refunded, lapsed, paying, paid bool
+	var request, acct, bank, payee, vfdName *string
+	var checked, found *bool
+	var recorded *time.Time
 	if err := row.Scan(&p.Id, &p.SocietyId, &p.Name, &p.Description, &target, &committed, &mine, &p.Members,
-		&deadline, &refunded, &lapsed, &p.OpenedAt); err != nil {
+		&deadline, &refunded, &lapsed, &p.OpenedAt, &paying, &paid, &request,
+		&acct, &bank, &payee, &checked, &found, &vfdName, &recorded); err != nil {
 		return p, err
+	}
+	if request != nil {
+		id := uuidOf(*request)
+		p.PayoutRequestId = &id
+	}
+	if acct != nil {
+		p.Payee = &ProjectPayee{AccountNumber: *acct, BankCode: *bank, PayeeName: *payee, Checked: *checked, Found: *found,
+			VfdName: vfdName, RecordedAt: *recorded}
 	}
 	p.TargetKobo, p.CommittedKobo, p.MyCommittedKobo = magnitudeOf(target), magnitudeOf(committed), magnitudeOf(mine)
 	p.Deadline = openapi_types.Date{Time: deadline}
 	switch {
 	case refunded:
 		p.State = ProjectStateRefunded
+	case paid:
+		p.State = ProjectStatePaid
+	case paying:
+		p.State = ProjectStatePaying
 	case committed >= target:
 		p.State = ProjectStateFunded
 	case lapsed:
@@ -202,4 +221,82 @@ func (s *server) CommitToProject(ctx context.Context, req CommitToProjectRequest
 		return nil, err
 	}
 	return CommitToProject200JSONResponse(p), nil
+}
+
+func (s *server) SetProjectPayee(ctx context.Context, req SetProjectPayeeRequestObject) (SetProjectPayeeResponseObject, error) {
+	project := req.ProjectId.String()
+	society, err := s.projectSociety(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	if society == "" {
+		return SetProjectPayee404JSONResponse(notFound("project")), nil
+	}
+	b := req.Body
+	if b == nil {
+		return SetProjectPayee400JSONResponse{Code: "bad_request", Message: "a body is required"}, nil
+	}
+	err = s.onStepUp(ctx, string(auth.ActProjectPayee), b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `INSERT INTO project_payees (act_id, project_id, account_number, bank_code, payee_name) VALUES ($1, $2, $3, $4, $5)`,
+			act, project, b.AccountNumber, b.BankCode, b.PayeeName)
+		return err
+	})
+	if err != nil {
+		switch c := refusedBy(err); {
+		case stepUpRefused[c] || c == "project_payee_act" || c == "project_payee_same_transaction" || c == "project_payee_by_officer":
+			return SetProjectPayee403JSONResponse(stepUpProblem(string(auth.ActProjectPayee))), nil
+		case projectPayeeRefusals[c]:
+			return SetProjectPayee422JSONResponse{Code: c, Message: dbMessage(err)}, nil
+		}
+		return nil, err
+	}
+	p, err := s.project(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return SetProjectPayee200JSONResponse(p), nil
+}
+
+func (s *server) AskProjectPayout(ctx context.Context, req AskProjectPayoutRequestObject) (AskProjectPayoutResponseObject, error) {
+	project := req.ProjectId.String()
+	society, err := s.projectSociety(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	if society == "" {
+		return AskProjectPayout404JSONResponse(notFound("project")), nil
+	}
+	b := req.Body
+	if b == nil {
+		return AskProjectPayout400JSONResponse{Code: "bad_request", Message: "a body is required"}, nil
+	}
+	err = s.onStepUp(ctx, string(auth.ActProjectPayoutRequest), b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT project_request_payout($1, $2)`, project, act)
+		return err
+	})
+	if err != nil {
+		switch c := refusedBy(err); {
+		case stepUpRefused[c] || c == "project_payout_act" || c == "project_payout_same_transaction" || c == "project_payout_by_officer":
+			return AskProjectPayout403JSONResponse(stepUpProblem(string(auth.ActProjectPayoutRequest))), nil
+		case projectPayoutRefusals[c]:
+			return AskProjectPayout422JSONResponse{Code: c, Message: dbMessage(err)}, nil
+		}
+		return nil, err
+	}
+	p, err := s.project(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return AskProjectPayout201JSONResponse(p), nil
+}
+
+// 0067: an officer names a funded project's supplier account (VFD confirms
+// its name), then asks the signatories to pay it. A member who is no officer
+// is refused by the database (403); the signatures go on the approvals.
+var projectPayeeRefusals = map[string]bool{
+	"project_payee_settled": true, "project_payee_named": true, "payee_account_number_shape": true, "payee_bank_code_shape": true,
+}
+
+var projectPayoutRefusals = map[string]bool{
+	"project_payout_funded": true, "project_payout_once": true, "project_payout_needs_payee": true, "withdrawal_quorum_unset": true,
 }

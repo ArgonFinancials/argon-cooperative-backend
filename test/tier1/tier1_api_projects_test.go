@@ -111,3 +111,38 @@ func TestApiProject03_PastItsDeadlineItSaysWhatHappened(t *testing.T) {
 		t.Fatalf("NOT NAMED — committing after the deadline: %d %s; want 422 project_commit_open", r.status, r.body)
 	}
 }
+
+// 0067: an officer names the supplier's account and, once VFD has found it,
+// asks the signatories to pay; the project then reads paying, with its payee
+// and the request the signatories sign.
+func TestApiProject04_AnOfficerNamesThePayeeAndAsksForThePayout(t *testing.T) {
+	pw := newPayWorld(t)
+	w := &projectAPI{projWorld: pw.projWorld, api: &mapi{srv: apiServer(t)}}
+	type payeeView struct {
+		AccountNumber string `json:"accountNumber"`
+		Checked       bool   `json:"checked"`
+		Found         bool   `json:"found"`
+		VfdName       string `json:"vfdName"`
+	}
+	var named struct {
+		projectView
+		Payee           *payeeView `json:"payee"`
+		PayoutRequestId string     `json:"payoutRequestId"`
+	}
+	if r := w.call(t, http.MethodPut, pw.sec, "/projects/"+pw.p+"/payee", map[string]any{"accountNumber": payeeAcct, "bankCode": testBank,
+		"payeeName": "Rice Sellers Ltd", "pinProofId": stepUp(t, pw.sec, "project_payee")}, &named); r.status != http.StatusOK ||
+		named.Payee == nil || named.Payee.AccountNumber != payeeAcct || named.Payee.Checked {
+		t.Fatalf("NOT NAMED — the secretary names the supplier's account: %d %s; want 200 with the payee, unchecked", r.status, r.body)
+	}
+	ask := func() resp {
+		return w.call(t, http.MethodPost, pw.sec, "/projects/"+pw.p+"/payout", map[string]any{"pinProofId": stepUp(t, pw.sec, "project_payout_request")}, &named)
+	}
+	if r := ask(); r.status != http.StatusUnprocessableEntity || codeOf(r) != "project_payout_needs_payee" {
+		t.Fatalf("NOT NAMED — a payout before VFD has found the payee: %d %s; want 422 project_payout_needs_payee", r.status, r.body)
+	}
+	vfdSays(t, pw.p, true)
+	if r := ask(); r.status != http.StatusCreated || named.State != "paying" || named.PayoutRequestId == "" ||
+		named.Payee == nil || !named.Payee.Found || named.Payee.VfdName == "" {
+		t.Fatalf("NOT ASKED — the payout once VFD found the payee: %d %s; want 201, paying, the request, the payee found", r.status, r.body)
+	}
+}

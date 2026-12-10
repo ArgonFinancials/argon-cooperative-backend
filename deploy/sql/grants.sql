@@ -637,5 +637,24 @@ BEGIN
   END IF;
 END $$;
 
+-- 0067: A PROJECT'S SUPPLIER PAYOUT. The app writes an officer's payee on
+-- their act (its columns; the database sets who and when) and asks for the
+-- payout only through project_request_payout; signatures go through the
+-- approvals the app already writes, and the last one places the hold. The
+-- wallet worker asks VFD to confirm the payee's name and records its answer.
+DO $$
+BEGIN
+  IF to_regclass('public.project_payees') IS NOT NULL THEN
+    GRANT SELECT, INSERT (act_id, project_id, account_number, bank_code, payee_name) ON project_payees TO argon_app;
+    GRANT SELECT ON project_payee_checks, project_payee_current TO argon_app;
+    GRANT EXECUTE ON FUNCTION project_request_payout(uuid, uuid), project_payout_open(uuid) TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT SELECT ON project_payee_current, project_payees, project_payee_checks TO argon_wallet;
+      GRANT SELECT (id, society_id) ON projects TO argon_wallet;
+      GRANT INSERT (payee_id, found, vfd_code, vfd_name) ON project_payee_checks TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

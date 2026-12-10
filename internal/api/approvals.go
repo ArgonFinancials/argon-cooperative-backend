@@ -33,6 +33,7 @@ type approvalRow struct {
 	kind                 string
 	amount               int64
 	member, loan, reason *string
+	project              *string
 	required             int
 	raised, expires      time.Time
 }
@@ -40,8 +41,8 @@ type approvalRow struct {
 func (s *server) loadApproval(ctx context.Context, id string) (approvalRow, error) {
 	var r approvalRow
 	err := s.db.QueryRow(ctx, `SELECT id::text, society_id::text, kind::text, amount_kobo, member_id::text, loan_id::text, reason,
-		       required, raised_at, expires_at FROM approval_requests WHERE id = $1`, id).
-		Scan(&r.id, &r.society, &r.kind, &r.amount, &r.member, &r.loan, &r.reason, &r.required, &r.raised, &r.expires)
+		       required, raised_at, expires_at, project_id::text FROM approval_requests WHERE id = $1`, id).
+		Scan(&r.id, &r.society, &r.kind, &r.amount, &r.member, &r.loan, &r.reason, &r.required, &r.raised, &r.expires, &r.project)
 	return r, err
 }
 
@@ -66,7 +67,7 @@ func (s *server) projectionFor(ctx context.Context, r approvalRow) (string, erro
 func (s *server) approvalView(ctx context.Context, r approvalRow, projection string) (ApprovalView, error) {
 	v := ApprovalView{RequestId: uuidOf(r.id), SocietyId: uuidOf(r.society), Kind: MovementKind(r.kind),
 		AmountKobo: Magnitude(koboOf(r.amount)), MemberId: uuidPtr(r.member), LoanId: uuidPtr(r.loan), Reason: r.reason,
-		Required: r.required, RaisedAt: r.raised, ExpiresAt: r.expires, Projection: ApprovalViewProjection(projection)}
+		Required: r.required, RaisedAt: r.raised, ExpiresAt: r.expires, Projection: ApprovalViewProjection(projection), ProjectId: uuidPtr(r.project)}
 	var st string
 	var resubmits, raisedBy *string
 	if err := s.db.QueryRow(ctx, `SELECT approval_status($1)::text, (SELECT count(DISTINCT user_id) FROM signatory_approvals WHERE request_id = $1),

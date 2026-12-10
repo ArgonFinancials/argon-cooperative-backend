@@ -49,6 +49,8 @@
 //	notices_no_sender_sent      with no sender, recorded as if it might have gone
 //	notices_wrong_account       a payout told as paid to the account it left
 //	notices_amount_wrong        a deposit told at the wrong amount
+//	project_holds_unsent        a funded project's payout never sent to its supplier (0067)
+//	payees_unchecked            a project's payee never checked with VFD (0067)
 package tier1
 
 import (
@@ -141,6 +143,11 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 	if w.brk == "loans_never_collected" {
 	} else if err := w.cfg.DB.QueryRow(ctx, `SELECT loan_collect_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Collected); err != nil {
 		return r, fmt.Errorf("wallet: collecting loan instalments due: %w", err)
+	}
+	// Projects past their deadline unfunded give every member's money back
+	// to their savings (0066).
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT project_refund_expired(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Refunded); err != nil {
+		return r, fmt.Errorf("wallet: refunding projects past their deadline: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err
@@ -277,6 +284,55 @@ func (w *refWallet) checkBanks(ctx context.Context, r *wallet.Round) error {
 		}
 		r.Checked++
 	}
+	if w.brk == "payees_unchecked" {
+		return nil
+	}
+	return w.checkPayees(ctx, r)
+}
+
+// checkPayees asks VFD for the name on each project payee not yet checked
+// (0067); a payout is asked for only once VFD has found the account.
+func (w *refWallet) checkPayees(ctx context.Context, r *wallet.Round) error {
+	prows, err := w.cfg.DB.Query(ctx, `SELECT c.id::text, c.account_number, c.bank_code FROM project_payee_current c
+		JOIN projects p ON p.id = c.project_id
+		WHERE NOT c.checked AND ($1 = '' OR p.society_id::text = $1) ORDER BY c.recorded_at`, w.cfg.Society)
+	if err != nil {
+		return fmt.Errorf("wallet: the project payees to check: %w", err)
+	}
+	type payee struct{ id, acct, bank string }
+	var payees []payee
+	for prows.Next() {
+		var pe payee
+		if err := prows.Scan(&pe.id, &pe.acct, &pe.bank); err != nil {
+			prows.Close()
+			return err
+		}
+		payees = append(payees, pe)
+	}
+	prows.Close()
+	if err := prows.Err(); err != nil {
+		return err
+	}
+	for _, pe := range payees {
+		enq, err := w.cfg.VFD.NameEnquiry(ctx, pe.acct, pe.bank)
+		if err != nil {
+			return err
+		}
+		switch enq.Outcome {
+		case vfd.Accepted:
+			_, err = w.cfg.DB.Exec(ctx, `INSERT INTO project_payee_checks (payee_id, found, vfd_code, vfd_name) VALUES ($1, true, $2, $3)`,
+				pe.id, enq.Code, enq.Party.Name)
+		case vfd.Refused:
+			_, err = w.cfg.DB.Exec(ctx, `INSERT INTO project_payee_checks (payee_id, found, vfd_code) VALUES ($1, false, $2)`, pe.id, enq.Code)
+		default:
+			w.log.WarnContext(ctx, "project payee not checked: VFD did not answer; asked again next round", "outcome", enq.Outcome, "code", enq.Code)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("wallet: recording VFD's answer on project payee %s: %w", pe.id, err)
+		}
+		r.Checked++
+	}
 	return nil
 }
 
@@ -286,12 +342,16 @@ func (w *refWallet) sendNew(ctx context.Context, r *wallet.Round) error {
 		return err
 	}
 	rows, err := w.cfg.DB.Query(ctx, `
-		SELECT h.id::text, h.amount_kobo, b.account_number, b.bank_code, b.vfd_name
+		SELECT h.id::text, h.amount_kobo, coalesce(b.account_number, p.account_number), coalesce(b.bank_code, p.bank_code),
+		       coalesce(b.vfd_name, p.vfd_name)
 		  FROM withdrawal_holds h
 		  -- the last signature's holds (§13), and a member's own on their wallet (0063)
 		  JOIN credential_acts a ON a.id = h.act_id AND ((a.kind IN ('approval_signature', 'wallet_withdrawal') AND NOT (a.kind = 'wallet_withdrawal' AND $4)) OR $2)
-		  JOIN member_bank_current b ON b.member_id = h.member_id AND b.name_settled
-		 WHERE NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
+		  LEFT JOIN member_bank_current b ON b.member_id = h.member_id AND b.name_settled
+		  -- 0067: a funded project's payout, to the supplier's account VFD found
+		  LEFT JOIN project_payee_current p ON p.project_id = h.project_id AND p.found
+		 WHERE (b.member_id IS NOT NULL OR (p.project_id IS NOT NULL AND NOT $5))
+		   AND NOT EXISTS (SELECT 1 FROM vfd_transfers t WHERE t.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM withdrawal_hold_releases rl WHERE rl.hold_id = h.id)
 		   AND NOT EXISTS (SELECT 1 FROM ledger_entries e WHERE e.hold_id = h.id)
 		   -- 0048: a payout waits until its society's own VFD account is
@@ -299,7 +359,7 @@ func (w *refWallet) sendNew(ctx context.Context, r *wallet.Round) error {
 		   -- see why on wallet_exceptions, and the database refuses it anyway.
 		   AND ($3 OR EXISTS (SELECT 1 FROM vfd_accounts va WHERE va.society_id = h.society_id AND va.member_id IS NULL))
 		   AND ($1 = '' OR h.society_id::text = $1)
-		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society", w.brk == "wallet_holds_unsent")
+		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society", w.brk == "wallet_holds_unsent", w.brk == "project_holds_unsent")
 	if err != nil {
 		return fmt.Errorf("wallet: the holds to pay: %w", err)
 	}

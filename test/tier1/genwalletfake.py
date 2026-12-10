@@ -45,6 +45,9 @@ src = src.replace('func refTail(', 'func refTail(')
 BREAKS = [
  ('pays_officer_holds', "		  JOIN credential_acts a ON a.id = h.act_id AND a.kind IN ('approval_signature', 'wallet_withdrawal')\n",
   "		  JOIN credential_acts a ON a.id = h.act_id AND ((a.kind IN ('approval_signature', 'wallet_withdrawal') AND NOT (a.kind = 'wallet_withdrawal' AND $4)) OR $2)\n"),
+ ('project_holds_unsent', "		 WHERE (b.member_id IS NOT NULL OR p.project_id IS NOT NULL)\n",
+  "		 WHERE (b.member_id IS NOT NULL OR (p.project_id IS NOT NULL AND NOT $5))\n"),
+ ('payees_unchecked', "	return w.checkPayees(ctx, r)\n", "	if w.brk == \"payees_unchecked\" {\n		return nil\n	}\n	return w.checkPayees(ctx, r)\n"),
  ('no_enquiry', '	if look.Outcome != vfd.Accepted {', '	if look.Outcome != vfd.Accepted && w.brk != "no_enquiry" {'),
  ('send_00_waits', '	if sent.Outcome == vfd.Accepted && sent.Code == "00" {', '	if sent.Outcome == vfd.Accepted && sent.Code == "00" && w.brk != "send_00_waits" {'),
  ('refused_released', '''	// §1.6.3: anything else, a refusal included, is a pending check: in 3 of''',
@@ -217,7 +220,7 @@ src = src.replace(o, ' LIMIT 200`, w.cfg.Society, w.brk == "notices_told_twice",
 # Query argument changes the breaks need.
 o = '''		 ORDER BY h.held_at`, w.cfg.Society)'''
 assert src.count(o) == 1
-src = src.replace(o, '''		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society", w.brk == "wallet_holds_unsent")''')
+src = src.replace(o, '''		 ORDER BY h.held_at`, w.cfg.Society, w.brk == "pays_officer_holds", w.brk == "pays_unopened_society", w.brk == "wallet_holds_unsent", w.brk == "project_holds_unsent")''')
 o = '''		   AND ($5 = '' OR h.society_id::text = $5)
 		 ORDER BY s.at`, w.cfg.FirstAsk.Seconds(), w.cfg.AskEvery.Seconds(), w.cfg.LateAfter.Seconds(), w.cfg.LateAskEvery.Seconds(), w.cfg.Society)'''
 assert src.count(o) == 1
@@ -275,6 +278,8 @@ hdr = '''//go:build tier1
 //	notices_no_sender_sent      with no sender, recorded as if it might have gone
 //	notices_wrong_account       a payout told as paid to the account it left
 //	notices_amount_wrong        a deposit told at the wrong amount
+//	project_holds_unsent        a funded project's payout never sent to its supplier (0067)
+//	payees_unchecked            a project's payee never checked with VFD (0067)
 package tier1
 
 import (

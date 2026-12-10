@@ -336,7 +336,7 @@ components:
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
              loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin,
-             project_open, project_commitment]
+             project_open, project_commitment, project_payee, project_payout_request]
 
     ProposePeriodClose:
       type: object
@@ -1848,8 +1848,10 @@ components:
         A group purchase members fund from their savings (0066). committedKobo
         is what members have put in; myCommittedKobo the caller's own part.
         state: open (taking money), funded (reached its target; awaiting the
-        signatories' payout), lapsed (deadline passed unfunded; the refund is
-        on its way), refunded (everyone's money is back in their savings).
+        signatories' payout), paying (the payout is asked for and not yet paid:
+        it takes no more money and is never refunded), paid (the supplier is
+        paid; 0067), lapsed (deadline passed unfunded; the refund is on its
+        way), refunded (everyone's money is back in their savings).
       properties:
         id: { type: string, format: uuid }
         societyId: { type: string, format: uuid }
@@ -1860,8 +1862,46 @@ components:
         myCommittedKobo: { $ref: '#/components/schemas/Magnitude' }
         members: { type: integer, description: "How many members have money in it." }
         deadline: { type: string, format: date, description: "The last day it takes money (Lagos)." }
-        state: { type: string, enum: [open, funded, lapsed, refunded] }
+        state: { type: string, enum: [open, funded, paying, paid, lapsed, refunded] }
         openedAt: { type: string, format: date-time }
+        payee: { $ref: '#/components/schemas/ProjectPayee' }
+        payoutRequestId:
+          type: string
+          format: uuid
+          description: "The latest payout request (0067), signed on the approvals the signatories already use (kind project_funding). Absent before one is asked for."
+
+    ProjectPayee:
+      type: object
+      required: [accountNumber, bankCode, payeeName, checked, found, recordedAt]
+      description: |
+        The supplier's bank account an officer named (0067). checked: VFD has
+        answered its name check; found: VFD found the account (vfdName is the
+        name on it). A payout is asked for only once found.
+      properties:
+        accountNumber: { type: string }
+        bankCode: { type: string }
+        payeeName: { type: string, description: "As the officer named them." }
+        checked: { type: boolean }
+        found: { type: boolean }
+        vfdName: { type: string, description: "The name on the account, as VFD gives it. Absent until found." }
+        recordedAt: { type: string, format: date-time }
+
+    SetProjectPayee:
+      type: object
+      additionalProperties: false
+      required: [accountNumber, bankCode, payeeName, pinProofId]
+      properties:
+        accountNumber: { type: string, pattern: '^[0-9]{10}$' }
+        bankCode: { type: string, pattern: '^[0-9]{3,6}$' }
+        payeeName: { type: string, minLength: 1, maxLength: 200 }
+        pinProofId: { type: string, format: uuid, description: "The officer's own proof, minted for project_payee." }
+
+    AskProjectPayout:
+      type: object
+      additionalProperties: false
+      required: [pinProofId]
+      properties:
+        pinProofId: { type: string, format: uuid, description: "The officer's own proof, minted for project_payout_request." }
 
     ProjectList:
       type: object
@@ -2154,6 +2194,7 @@ components:
         amountKobo: { $ref: '#/components/schemas/Magnitude' }
         memberId: { type: string, format: uuid, nullable: true }
         loanId: { type: string, format: uuid, nullable: true }
+        projectId: { type: string, format: uuid, description: "The project a project_funding request pays (0067); absent otherwise." }
         reason:
           type: string
           nullable: true
@@ -4626,6 +4667,76 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "project_commit_open (deadline passed), project_commit_within_target, project_commit_within_withdrawable, project_commit_positive, project_commit_by_member (not an active member), account_floor_unset."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /projects/{projectId}/payee:
+    put:
+      operationId: setProjectPayee
+      x-argon-built: true
+      summary: An officer names the supplier's bank account a funded project pays; VFD confirms its name
+      description: |
+        Until the payout is asked for, a later payee replaces an earlier one.
+        Whoever names the payee never signs the payout.
+      security: [{ session: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SetProjectPayee' } } }
+      responses:
+        '200':
+          description: "Recorded; the project now (its payee unchecked until VFD answers)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (also: not an officer of the society)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such project, or one in a society the caller is not in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "project_payee_settled (refunded, or the payout is asked for or paid), project_payee_named, payee_account_number_shape, payee_bank_code_shape."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /projects/{projectId}/payout:
+    post:
+      operationId: askProjectPayout
+      x-argon-built: true
+      summary: An officer asks the signatories to pay a funded project to its confirmed payee
+      description: |
+        The society's withdrawal quorum signs it on the approvals (kind
+        project_funding); neither the raiser nor the payee's setter signs. The
+        last signature holds the project's money (less the transfer charges)
+        and the wallet worker pays the supplier.
+      security: [{ session: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AskProjectPayout' } } }
+      responses:
+        '201':
+          description: "Asked; the project now, with payoutRequestId."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (also: not an officer of the society)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such project, or one in a society the caller is not in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "project_payout_funded (not funded, or refunded), project_payout_once (already asked for, being paid or paid), project_payout_needs_payee (no payee VFD has found), withdrawal_quorum_unset."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

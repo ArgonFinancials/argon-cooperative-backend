@@ -8,6 +8,9 @@
 //	commit_refusal_500           a commitment over what the project needs is answered 500, not 422 by name
 //	my_part_missing              myCommittedKobo is always 0
 //	project_state_ignores_refund a refunded project still reads lapsed
+//	payout_refusal_500           a payout asked for with no confirmed payee is answered 500, not 422 by name (0067)
+//	paying_reads_funded          a project whose payout is asked for still reads funded (0067)
+//	payee_hidden                 the project never shows its payee (0067)
 package tier1
 
 import (
@@ -19,6 +22,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/argon/backend/internal/api"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -37,17 +41,35 @@ const refProjectSelect = `
 	                               JOIN accounts a ON a.id = l.account_id
 	                              WHERE e.project_id = p.id AND a.role = 'member_project'
 	                              GROUP BY l.member_id HAVING sum(l.amount_kobo) < 0) x),
-	       p.deadline, EXISTS (SELECT 1 FROM project_refunds r WHERE r.project_id = p.id), p.deadline < lagos_today(), p.opened_at
-	  FROM projects p`
+	       p.deadline, EXISTS (SELECT 1 FROM project_refunds r WHERE r.project_id = p.id), p.deadline < lagos_today(), p.opened_at,
+	       project_payout_open(p.id), EXISTS (SELECT 1 FROM ledger_entries e WHERE e.project_id = p.id AND e.hold_id IS NOT NULL),
+	       (SELECT r.id::text FROM approval_requests r WHERE r.project_id = p.id ORDER BY r.raised_at DESC, r.id LIMIT 1),
+	       py.account_number, py.bank_code, py.payee_name, py.checked, py.found, py.vfd_name, py.recorded_at
+	  FROM projects p LEFT JOIN project_payee_current py ON py.project_id = p.id`
 
 func (f *fakeAPI) refScanProject(row pgx.Row) (api.Project, error) {
 	var p api.Project
 	var target, committed, mine int64
 	var deadline time.Time
-	var refunded, lapsed bool
+	var refunded, lapsed, paying, paid bool
+	var request, acct, bank, payee, vfdName *string
+	var checked, found *bool
+	var recorded *time.Time
 	if err := row.Scan(&p.Id, &p.SocietyId, &p.Name, &p.Description, &target, &committed, &mine, &p.Members,
-		&deadline, &refunded, &lapsed, &p.OpenedAt); err != nil {
+		&deadline, &refunded, &lapsed, &p.OpenedAt, &paying, &paid, &request,
+		&acct, &bank, &payee, &checked, &found, &vfdName, &recorded); err != nil {
 		return p, err
+	}
+	if request != nil {
+		id := uuid.MustParse(*request)
+		p.PayoutRequestId = &id
+	}
+	if acct != nil && f.brk != "payee_hidden" {
+		p.Payee = &api.ProjectPayee{AccountNumber: *acct, BankCode: *bank, PayeeName: *payee, Checked: *checked, Found: *found,
+			VfdName: vfdName, RecordedAt: *recorded}
+	}
+	if f.brk == "paying_reads_funded" {
+		paying = false
 	}
 	if f.brk == "my_part_missing" {
 		mine = 0
@@ -59,6 +81,10 @@ func (f *fakeAPI) refScanProject(row pgx.Row) (api.Project, error) {
 	switch {
 	case refunded && f.brk != "project_state_ignores_refund":
 		p.State = api.ProjectStateRefunded
+	case paid:
+		p.State = api.ProjectStatePaid
+	case paying:
+		p.State = api.ProjectStatePaying
 	case committed >= target:
 		p.State = api.ProjectStateFunded
 	case lapsed:
@@ -187,4 +213,67 @@ func (f *fakeAPI) CommitToProject(ctx context.Context, req api.CommitToProjectRe
 		return nil, err
 	}
 	return api.CommitToProject200JSONResponse(p), nil
+}
+
+func (f *fakeAPI) SetProjectPayee(ctx context.Context, req api.SetProjectPayeeRequestObject) (api.SetProjectPayeeResponseObject, error) {
+	project := req.ProjectId.String()
+	if f.refProjectSociety(ctx, project) == "" {
+		return api.SetProjectPayee404JSONResponse{Code: "not_found", Message: "no such project"}, nil
+	}
+	b := req.Body
+	err := f.onAct(ctx, "project_payee", b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `INSERT INTO project_payees (act_id, project_id, account_number, bank_code, payee_name) VALUES ($1, $2, $3, $4, $5)`,
+			act, project, b.AccountNumber, b.BankCode, b.PayeeName)
+		return err
+	})
+	if err != nil {
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) {
+			return nil, err
+		}
+		switch c := pe.ConstraintName; c {
+		case "project_payee_settled", "project_payee_named", "payee_account_number_shape", "payee_bank_code_shape":
+			return api.SetProjectPayee422JSONResponse{Code: c, Message: pe.Message}, nil
+		case "":
+			return nil, err
+		}
+		return api.SetProjectPayee403JSONResponse(stepUpNeeded("project_payee")), nil
+	}
+	p, err := f.refProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return api.SetProjectPayee200JSONResponse(p), nil
+}
+
+func (f *fakeAPI) AskProjectPayout(ctx context.Context, req api.AskProjectPayoutRequestObject) (api.AskProjectPayoutResponseObject, error) {
+	project := req.ProjectId.String()
+	if f.refProjectSociety(ctx, project) == "" {
+		return api.AskProjectPayout404JSONResponse{Code: "not_found", Message: "no such project"}, nil
+	}
+	err := f.onAct(ctx, "project_payout_request", req.Body.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT project_request_payout($1, $2)`, project, act)
+		return err
+	})
+	if err != nil {
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) {
+			return nil, err
+		}
+		switch c := pe.ConstraintName; c {
+		case "project_payout_funded", "project_payout_once", "project_payout_needs_payee", "withdrawal_quorum_unset":
+			if f.brk == "payout_refusal_500" {
+				return nil, err
+			}
+			return api.AskProjectPayout422JSONResponse{Code: c, Message: pe.Message}, nil
+		case "":
+			return nil, err
+		}
+		return api.AskProjectPayout403JSONResponse(stepUpNeeded("project_payout_request")), nil
+	}
+	p, err := f.refProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return api.AskProjectPayout201JSONResponse(p), nil
 }
