@@ -124,4 +124,8 @@
 # by itself if the project closes short); every 422 worded. The dashboard
 # greeting set after load (React #418 fixed). Vendored spec identical to
 # a24ab8c's. Gate 32/32.
-b7b49f79cb24ade1dcd38fc8d464c1fd4256a14a
+# e51587f (2026-12-10): the restyle on top of b7b49f7 (d3bfa3f, c4b8f36,
+# d2d2213, e51587f): coloured tiles, avatars, pills, badges, empty states,
+# money in shown green. Styling and markup only; no API call changed.
+# Vendored spec identical to a24ab8c's. Gate 32/32 on each commit.
+e51587ffb2461c3bc36658a561bbb9353aee8bfd
