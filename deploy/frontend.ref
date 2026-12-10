@@ -118,4 +118,10 @@
 # Vendored spec identical to a24ab8c's. Gate 31/32: shared-docs stopped on
 # 0066 landing mid-run, then passed after re-vendoring with the client
 # check, typecheck and 419 unit tests (browser suites not rerun).
-0ea6de4be5bbe197d7f14e090e004b0dc951adee
+# b7b49f7 (2026-12-10): projects at /admin/projects (an officer opens one on
+# project_open) and /member/money/projects (a member commits on
+# project_commitment, told first that it cannot be withdrawn and comes back
+# by itself if the project closes short); every 422 worded. The dashboard
+# greeting set after load (React #418 fixed). Vendored spec identical to
+# a24ab8c's. Gate 32/32.
+b7b49f79cb24ade1dcd38fc8d464c1fd4256a14a
