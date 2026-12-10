@@ -128,4 +128,9 @@
 # d2d2213, e51587f): coloured tiles, avatars, pills, badges, empty states,
 # money in shown green. Styling and markup only; no API call changed.
 # Vendored spec identical to a24ab8c's. Gate 32/32 on each commit.
-e51587ffb2461c3bc36658a561bbb9353aee8bfd
+# b1b4394 (2026-12-10): the supplier payout screens (0067). Officers name
+# the supplier's account (bank from GET /banks), see VFD's name once found,
+# then ask the signatories to pay; approvals show "Project payout · <name>";
+# projects read paying and paid. Vendored spec identical to c1e114d's.
+# Gate 32/32.
+b1b439410df3c041feabf47a11da520de2318bc8
