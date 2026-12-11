@@ -56,6 +56,10 @@ server {
         add_header X-Frame-Options DENY always;
         add_header Content-Security-Policy "frame-ancestors 'none'" always;
         add_header Referrer-Policy strict-origin-when-cross-origin always;
+        # A page's address with a trailing slash (/staff/) goes to the page
+        # (/staff), query kept: the export's pages are staff.html, so the
+        # slash was a 404 (2026-12-11). [^/] keeps //host/ from leaving the site.
+        rewrite ^/([^/].*)/$ /$1 permanent;
         try_files $uri $uri.html $uri/index.html =404;
     }
     error_page 404 /404.html;

@@ -84,6 +84,9 @@ if [[ $which == site ]]; then
   sabotage tls_asset_uncached "$L" "A09" 'add_header Cache-Control "public, max-age=31536000, immutable" always;' 'add_header Cache-Control "no-cache" always;'
   # Pages cached: a release unseen until the cache expires.
   sabotage tls_pages_cached "$L" "A10" 'add_header Cache-Control "no-cache" always;' 'add_header Cache-Control "public, max-age=86400" always;'
+  # /staff/ a 404 again (the live site, 2026-12-11).
+  sabotage tls_slash_404 "$L" "A18" '        rewrite ^/([^/].*)/$ /$1 permanent;
+' ''
   sabotage tls_no_404_page "$L" "A11" '    error_page 404 /404.html;' ''
   sabotage tls_any_method "$L" "A12" "    location / {
         limit_except GET { deny all; }" "    location / {"

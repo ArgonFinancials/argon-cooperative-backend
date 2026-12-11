@@ -17,6 +17,7 @@
 #     A14 a switched release is served without a reload (needs symlinks: Linux, CI)
 #   A15 an app template with its app values empty is a refusal
 #     A16 the export's text is gzipped when asked, Vary: Accept-Encoding
+#     A18 a trailing slash (/staff/) redirects to the page (/staff), query kept
 #     A17 the TLS port offers HTTP/2 (ALPN h2)
 #
 #   bash test/ops/app_site_test.sh            (needs nginx, openssl, curl, python3)
@@ -247,6 +248,15 @@ if [[ $(hdr Cache-Control) != no-cache ]]; then red "Cache-Control is '$(hdr Cac
 T="A11 an unknown path is the 404 page, status 404"
 c=$(A443 "https://$APPD:$HTTPS/no/such/page")
 if [[ $c != 404 || $(body) != "<p>not found (one)</p>" ]]; then red "$c: $(body | head -c 120)"; else pass; fi
+
+T="A18 a page's address with a trailing slash goes to the page, query kept, on this site"
+c=$(A443 "https://$APPD:$HTTPS/admin/ledger/entry/?id=x")
+loc=$(hdr Location)
+if [[ $c != 301 || $loc != "https://$APPD"*"/admin/ledger/entry?id=x" ]]; then red "$c to '$loc' (/staff/ was a 404 on the live site)"
+elif [[ $(hdr Strict-Transport-Security) != "max-age=31536000" ]]; then red "the redirect carries no HSTS"
+elif c=$(A443 "https://$APPD:$HTTPS//evil.example/"); [[ $c == 301 && $(hdr Location) != "https://$APPD"* ]]; then red "//evil.example/ redirected off the site to '$(hdr Location)'"
+elif c=$(A443 "https://$APPD:$HTTPS/"); [[ $c != 200 ]]; then red "the home page now answers $c"
+else pass; fi
 
 T="A12 nothing but GET and HEAD on 443"
 c=$(A443 -X POST --data 'x=1' "https://$APPD:$HTTPS/")
