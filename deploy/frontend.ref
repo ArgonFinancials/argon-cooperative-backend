@@ -139,4 +139,7 @@
 # 5ce70a5 (2026-12-11): the staff portal restyled: coloured sidebar tiles,
 # figure tiles, the team as people with role and status pills. No API
 # change; spec identical to c1e114d's. Gate 32/32.
-5ce70a55aa14348b3a4eb88e6395a6e81a8d9671
+# dc2590a (2026-12-11): site-wide restyle: flat buttons, Nunito (replaces
+# Figtree, new dependency from the lockfile), warm page, desktop layout
+# fills the screen. No API change; spec identical to c1e114d's. Gate 32/32.
+dc2590a023dce02c67835351e9452194cf92bc0b
