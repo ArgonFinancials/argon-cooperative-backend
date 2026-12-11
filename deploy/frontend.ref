@@ -145,4 +145,7 @@
 # fcbc9a6 (2026-12-11): loan tabs wrap, the PIN field spaced, the rules
 # history without charge-series JSON. No API change; spec identical to
 # c1e114d's. Gate 32/32.
-fcbc9a6579b2a7d301f07ab319ed94ba765ce1f1
+# 7ee6ff4 (2026-12-11): rule changes on Rules & settings and Approvals
+# (0068), redesigned sign-in and claim screens, first-visit guides, the
+# Help & guide page. Spec identical to 2067fc7's. Gate 32/32.
+7ee6ff41c7ff82a0b58bd22ea5e8c0d973b1a409
