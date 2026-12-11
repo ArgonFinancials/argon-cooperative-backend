@@ -142,4 +142,7 @@
 # dc2590a (2026-12-11): site-wide restyle: flat buttons, Nunito (replaces
 # Figtree, new dependency from the lockfile), warm page, desktop layout
 # fills the screen. No API change; spec identical to c1e114d's. Gate 32/32.
-dc2590a023dce02c67835351e9452194cf92bc0b
+# fcbc9a6 (2026-12-11): loan tabs wrap, the PIN field spaced, the rules
+# history without charge-series JSON. No API change; spec identical to
+# c1e114d's. Gate 32/32.
+fcbc9a6579b2a7d301f07ab319ed94ba765ce1f1
