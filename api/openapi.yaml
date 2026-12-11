@@ -154,6 +154,7 @@ components:
         - opening_balance
         - loan_write_off
         - loan_recovery
+        - rule_change
 
     MoneyState:
       type: string
@@ -336,7 +337,7 @@ components:
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
              loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin,
-             project_open, project_commitment, project_payee, project_payout_request]
+             project_open, project_commitment, project_payee, project_payout_request, rule_change_proposal]
 
     ProposePeriodClose:
       type: object
@@ -1766,11 +1767,12 @@ components:
     SocietyRules:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
-                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes]
+                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes, proposals]
       description: |
         The society's rules as the database holds them, for its officers. Set by
-        Argon staff or the operator on the society's resolution (0014, 0051);
-        every change is in changes, newest first.
+        Argon staff or the operator on the society's resolution (0014, 0051), or
+        by the society itself: an executive proposes, the signatories approve
+        (0068, proposals); every change is in changes, newest first.
       properties:
         societyId: { type: string, format: uuid }
         signaturesRequired: { type: integer, description: "The general signature count (0001)." }
@@ -1785,6 +1787,10 @@ components:
           description: "The large-withdrawal threshold (0001)."
           allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
+        proposals:
+          type: array
+          description: "The society's own proposed changes (0068), newest first, the last 20: waiting, approved, rejected or expired."
+          items: { $ref: '#/components/schemas/RuleChange' }
         monthlyTargetKobo:
           nullable: true
           description: "What each member is to contribute a month (0064); null until set."
@@ -1895,6 +1901,46 @@ components:
         bankCode: { type: string, pattern: '^[0-9]{3,6}$' }
         payeeName: { type: string, minLength: 1, maxLength: 200 }
         pinProofId: { type: string, format: uuid, description: "The officer's own proof, minted for project_payee." }
+
+    RuleSetting:
+      type: string
+      description: |
+        A rule a society sets itself (0068). Quorums are 2 to 9; request days 1
+        to 366; amounts (kobo) 0 or more.
+      enum: [signature_count, withdrawal_quorum, write_off_quorum, withdrawal_request_days, account_floor, guard_threshold]
+
+    ProposeRuleChange:
+      type: object
+      additionalProperties: false
+      required: [pinProofId, setting, value, resolutionRef, resolutionDate, reason]
+      properties:
+        pinProofId: { type: string, format: uuid, description: "The executive's own proof, minted for rule_change_proposal." }
+        setting: { $ref: '#/components/schemas/RuleSetting' }
+        value: { type: integer, format: int64, description: "The new value: a count, days, or kobo for account_floor and guard_threshold." }
+        resolutionRef: { type: string, minLength: 1, maxLength: 200, description: "The meeting's resolution (minutes reference)." }
+        resolutionDate: { type: string, format: date, description: "When it was passed; not in the future." }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    RuleChange:
+      type: object
+      required: [id, requestId, reference, setting, oldValue, newValue, resolutionRef, resolutionDate, reason,
+                 proposedBy, proposedAt, state, signatures, required, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid, description: "The approval request the signatories sign." }
+        reference: { type: string, description: "e.g. RULE-3." }
+        setting: { $ref: '#/components/schemas/RuleSetting' }
+        oldValue: { type: integer, format: int64, nullable: true, description: "The value when proposed; null if it was not set." }
+        newValue: { type: integer, format: int64 }
+        resolutionRef: { type: string }
+        resolutionDate: { type: string, format: date }
+        reason: { type: string }
+        proposedBy: { type: string, description: "The proposer's name." }
+        proposedAt: { type: string, format: date-time }
+        state: { $ref: '#/components/schemas/ApprovalStatus' }
+        signatures: { type: integer }
+        required: { type: integer }
+        expiresAt: { type: string, format: date-time }
 
     AskProjectPayout:
       type: object
@@ -2195,6 +2241,9 @@ components:
         memberId: { type: string, format: uuid, nullable: true }
         loanId: { type: string, format: uuid, nullable: true }
         projectId: { type: string, format: uuid, description: "The project a project_funding request pays (0067); absent otherwise." }
+        ruleChange:
+          description: "The change a rule_change request carries out when approved (0068); absent otherwise. amountKobo is a placeholder (1) for this kind."
+          allOf: [{ $ref: '#/components/schemas/RuleChange' }]
         reason:
           type: string
           nullable: true
@@ -5613,6 +5662,42 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '404':
           description: No such society, or one the caller holds no current post in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/rule-changes:
+    post:
+      operationId: proposeRuleChange
+      x-argon-built: true
+      summary: An executive proposes a change to the society's rules; the signatories approve it
+      description: |
+        Any current executive, on their own PIN (act rule_change_proposal), with
+        the meeting's resolution and a reason. It becomes an approval request
+        (kind rule_change) for the society's signature count; its proposer never
+        signs it; the last signature carries the change out (0068).
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ProposeRuleChange' } } }
+      responses:
+        '201':
+          description: "Proposed; the proposal, waiting for signatures."
+          content: { application/json: { schema: { $ref: '#/components/schemas/RuleChange' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "step_up_required (also: not an executive of the society)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such society, or one the caller holds no current post in."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "rule_change_quorum_at_least_two, rule_change_days_sane, rule_change_not_negative, rule_change_no_change, rule_change_resolution, rule_change_resolution_not_future, rule_change_reason, rule_change_one_at_a_time, rule_change_cannot_reach_quorum; the message says what to do."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /societies/{societyId}/members/standing:

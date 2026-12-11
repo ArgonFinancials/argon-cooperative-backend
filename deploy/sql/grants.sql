@@ -656,5 +656,17 @@ BEGIN
   END IF;
 END $$;
 
+-- 0068: A SOCIETY CHANGES ITS OWN RULES. The app proposes only through
+-- rule_change_propose (the request and the proposal, one event); it writes
+-- nothing to rule_changes itself. Signatures go through the approvals the app
+-- already writes; the last one carries the change out.
+DO $$
+BEGIN
+  IF to_regclass('public.rule_changes') IS NOT NULL THEN
+    GRANT SELECT ON rule_changes, rule_change_state TO argon_app;
+    GRANT EXECUTE ON FUNCTION rule_change_propose(uuid, uuid, text, bigint, text, date, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

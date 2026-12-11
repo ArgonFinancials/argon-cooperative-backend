@@ -76,6 +76,15 @@ func (s *server) approvalView(ctx context.Context, r approvalRow, projection str
 		return v, err
 	}
 	v.ResubmitsId = uuidPtr(resubmits)
+	if r.kind == "rule_change" {
+		rc, err := s.ruleChanges(ctx, `request_id = $1`, r.id, 1)
+		if err != nil {
+			return v, err
+		}
+		if len(rc) == 1 {
+			v.RuleChange = &rc[0]
+		}
+	}
 	v.Status = ApprovalStatus(st)
 	if projection == "officer" {
 		// Who raised it (0016; null for a request raised before it): officers

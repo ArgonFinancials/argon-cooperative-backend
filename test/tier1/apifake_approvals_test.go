@@ -127,6 +127,7 @@ func (f *fakeAPI) apprView(ctx context.Context, r apprRow, projection string) (a
 	var resub *string
 	f.db.QueryRow(ctx, `SELECT resubmits_id::text FROM approval_requests WHERE id = $1`, r.id).Scan(&resub)
 	v.ResubmitsId = uuidPtr(resub)
+	v.RuleChange = f.refApprovalRule(ctx, r.kind, r.id)
 	if hasRaisers() && (projection == "officer" || f.brk == "req_raiser_shown_to_member") {
 		var by *string
 		f.db.QueryRow(ctx, `SELECT raised_by_user_id::text FROM approval_requests WHERE id = $1`, r.id).Scan(&by)

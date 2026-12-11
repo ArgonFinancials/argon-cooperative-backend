@@ -47,6 +47,11 @@ func (s *server) societyRules(ctx context.Context, society string) (SocietyRules
 		out.MonthlyTargetKobo = &t
 	}
 	out.GuardThresholdKobo = magnitudeOf(guard)
+	proposals, err := s.ruleChanges(ctx, `society_id = $1`, society, 20)
+	if err != nil {
+		return out, err
+	}
+	out.Proposals = proposals
 	rows, err := s.db.Query(ctx, `SELECT setting, old_value, new_value, resolution_ref, resolution_date, reason, at
 		  FROM society_settings_log WHERE society_id = $1 ORDER BY at DESC, id DESC LIMIT 50`, society)
 	if err != nil {

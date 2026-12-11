@@ -279,3 +279,57 @@ func TestApiReads06_OfficersSeeWhereMembersStandOnSigningIn(t *testing.T) {
 		t.Fatalf("SHOWN — to a member with no post: %d; want 404", r.status)
 	}
 }
+
+func TestApiReads07_AnExecutiveProposesARuleAndTheSignatoriesApproveIt(t *testing.T) {
+	rw := newRuleWorld(t)
+	w := &readsAPI{api: &mapi{srv: apiServer(t)}}
+	call := func(user, method, path string, body, v any) resp {
+		r := w.api.onTok(t, method, signIn(t, user), path, body)
+		if v != nil {
+			json.Unmarshal(r.body, v)
+		}
+		return r
+	}
+	type change struct {
+		RequestId string `json:"requestId"`
+		Setting   string `json:"setting"`
+		NewValue  int64  `json:"newValue"`
+		State     string `json:"state"`
+	}
+	propose := func(user string, v any) resp {
+		return call(user, http.MethodPost, "/societies/"+rw.c.s.id+"/rule-changes", map[string]any{
+			"pinProofId": stepUp(t, user, "rule_change_proposal"), "setting": "withdrawal_request_days", "value": 10,
+			"resolutionRef": "AGM-2026-11", "resolutionDate": "2026-11-30", "reason": "members asked for longer"}, v)
+	}
+	var made change
+	if r := propose(rw.sec, &made); r.status != http.StatusCreated || made.State != "awaiting" || made.NewValue != 10 || made.RequestId == "" {
+		t.Fatalf("NOT PROPOSED — the secretary proposes ten days: %d %s; want 201, awaiting, 10", r.status, r.body)
+	}
+	if r := propose(rw.sec, nil); r.status != http.StatusUnprocessableEntity || codeOf(r) != "rule_change_one_at_a_time" {
+		t.Fatalf("NOT SAID — a second proposal while the first waits: %d %s; want 422 rule_change_one_at_a_time", r.status, r.body)
+	}
+	if r := propose(rw.borrower, nil); r.status != http.StatusNotFound {
+		t.Fatalf("PROPOSED — by a member with no post: %d %s; want 404", r.status, r.body)
+	}
+	var rules struct {
+		Days      int      `json:"withdrawalRequestDays"`
+		Proposals []change `json:"proposals"`
+	}
+	if r := call(rw.s1, http.MethodGet, "/societies/"+rw.c.s.id+"/settings", nil, &rules); r.status != http.StatusOK ||
+		len(rules.Proposals) != 1 || rules.Proposals[0].RequestId != made.RequestId {
+		t.Fatalf("NOT LISTED — the proposal on the rules: %d %s", r.status, r.body)
+	}
+	var appr struct {
+		RuleChange *change `json:"ruleChange"`
+	}
+	if r := call(rw.s1, http.MethodGet, "/approvals/"+made.RequestId, nil, &appr); r.status != http.StatusOK ||
+		appr.RuleChange == nil || appr.RuleChange.NewValue != 10 || appr.RuleChange.Setting != "withdrawal_request_days" {
+		t.Fatalf("NOT SHOWN — the change on its approval: %d %s", r.status, r.body)
+	}
+	fixture(t, rw.c.s.sign(made.RequestId, rw.s1Mem, "treasurer"), "the treasurer signs")
+	fixture(t, rw.c.s.sign(made.RequestId, rw.s2Mem, "chairman"), "the chairman signs")
+	if r := call(rw.s1, http.MethodGet, "/societies/"+rw.c.s.id+"/settings", nil, &rules); r.status != http.StatusOK ||
+		rules.Days != 10 || len(rules.Proposals) != 1 || rules.Proposals[0].State != "approved" {
+		t.Fatalf("NOT CARRIED OUT — after both signatures: %d %s; want 10 days, the proposal approved", r.status, r.body)
+	}
+}

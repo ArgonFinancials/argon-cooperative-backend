@@ -81,6 +81,11 @@ func (f *fakeAPI) refRules(ctx context.Context, society string) (api.SocietyRule
 		out.AccountFloorKobo = &v
 	}
 	out.GuardThresholdKobo = api.Magnitude(strconv.FormatInt(guard, 10))
+	proposals, err := f.refRuleProposals(ctx, society)
+	if err != nil {
+		return out, err
+	}
+	out.Proposals = proposals
 	if f.brk == "rules_changes_missing" {
 		return out, nil
 	}

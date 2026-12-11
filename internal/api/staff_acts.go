@@ -254,7 +254,7 @@ func (s *server) SetSocietySetting(ctx context.Context, req SetSocietySettingReq
 		return SetSocietySetting400JSONResponse{Code: "bad_request", Message: staffReasonShape}, nil
 	}
 	switch b.Setting {
-	case WithdrawalQuorum, WriteOffQuorum, SignatureCount, AccountFloor, GuardThreshold:
+	case SetSocietySettingSettingWithdrawalQuorum, SetSocietySettingSettingWriteOffQuorum, SetSocietySettingSettingSignatureCount, SetSocietySettingSettingAccountFloor, SetSocietySettingSettingGuardThreshold:
 	default:
 		return SetSocietySetting400JSONResponse{Code: "bad_request", Message: "no such setting"}, nil
 	}
