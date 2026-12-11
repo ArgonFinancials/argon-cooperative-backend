@@ -133,4 +133,7 @@
 # then ask the signatories to pay; approvals show "Project payout · <name>";
 # projects read paying and paid. Vendored spec identical to c1e114d's.
 # Gate 32/32.
-b1b439410df3c041feabf47a11da520de2318bc8
+# cdd5204 (2026-12-11): contributions "Recorded so far" use the history's
+# in/out tiles; friendly empty state. No API change; spec identical to
+# c1e114d's. Gate 32/32.
+cdd52048cfc6851b453910c7a604b74aafba0450
