@@ -81,6 +81,18 @@ func (f *fakeAPI) refRules(ctx context.Context, society string) (api.SocietyRule
 		out.AccountFloorKobo = &v
 	}
 	out.GuardThresholdKobo = api.Magnitude(strconv.FormatInt(guard, 10))
+	var capReq, capMonth *int64
+	if err := f.db.QueryRow(ctx, `SELECT withdrawal_cap_request_kobo, withdrawal_cap_month_kobo FROM societies WHERE id = $1`, society).Scan(&capReq, &capMonth); err != nil {
+		return out, err
+	}
+	if capReq != nil && f.brk != "caps_hidden" {
+		v := api.Magnitude(strconv.FormatInt(*capReq, 10))
+		out.WithdrawalCapRequestKobo = &v
+	}
+	if capMonth != nil {
+		v := api.Magnitude(strconv.FormatInt(*capMonth, 10))
+		out.WithdrawalCapMonthKobo = &v
+	}
 	proposals, err := f.refRuleProposals(ctx, society)
 	if err != nil {
 		return out, err

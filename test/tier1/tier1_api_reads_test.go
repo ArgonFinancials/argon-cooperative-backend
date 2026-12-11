@@ -112,9 +112,12 @@ func TestApiReads02_ALoanCountsGuaranteesGivenAndNotWithdrawn(t *testing.T) {
 
 func TestApiReads03_OfficersReadTheRulesAndTheirHistory(t *testing.T) {
 	w := newReadsAPI(t)
+	fixture(t, setCap(t, w.c.s.id, "request", 100000), "a limit of ₦1,000 a request")
 	fixture(t, setQuorum(w.c.s.id, 2, opName, opHost, "Minutes 2026/14", today(t, 0), "The committee resolved two signatures for withdrawals"), "the quorum set")
 	var rules struct {
-		Withdrawal *int `json:"withdrawalSignaturesRequired"`
+		CapRequest *string `json:"withdrawalCapRequestKobo"`
+		CapMonth   *string `json:"withdrawalCapMonthKobo"`
+		Withdrawal *int    `json:"withdrawalSignaturesRequired"`
 		Changes    []struct {
 			NewValue      string  `json:"newValue"`
 			ResolutionRef *string `json:"resolutionRef"`
@@ -126,6 +129,9 @@ func TestApiReads03_OfficersReadTheRulesAndTheirHistory(t *testing.T) {
 	}
 	if len(rules.Changes) == 0 || rules.Changes[0].NewValue != "2" || rules.Changes[0].ResolutionRef == nil || *rules.Changes[0].ResolutionRef != "Minutes 2026/14" {
 		t.Fatalf("NO HISTORY — %s; want the change to 2 first, on Minutes 2026/14", r.body)
+	}
+	if rules.CapRequest == nil || *rules.CapRequest != "100000" || rules.CapMonth != nil {
+		t.Fatalf("WRONG LIMITS — %s; want ₦1,000 a request and no monthly limit", r.body)
 	}
 	if r := w.get(t, w.borrower, "/societies/"+w.c.s.id+"/settings", nil); r.status != http.StatusNotFound {
 		t.Fatalf("SHOWN — the rules to a member with no post: %d; want 404", r.status)

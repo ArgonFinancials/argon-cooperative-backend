@@ -1767,7 +1767,8 @@ components:
     SocietyRules:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
-                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes, proposals]
+                 accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes, proposals,
+                 withdrawalCapRequestKobo, withdrawalCapMonthKobo]
       description: |
         The society's rules as the database holds them, for its officers. Set by
         Argon staff or the operator on the society's resolution (0014, 0051), or
@@ -1787,6 +1788,14 @@ components:
           description: "The large-withdrawal threshold (0001)."
           allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
+        withdrawalCapRequestKobo:
+          nullable: true
+          description: "The most one withdrawal request may ask (0069); null: no limit."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
+        withdrawalCapMonthKobo:
+          nullable: true
+          description: "The most a member's withdrawal requests may ask in a month, waiting or approved (0069); null: no limit."
+          allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         proposals:
           type: array
           description: "The society's own proposed changes (0068), newest first, the last 20: waiting, approved, rejected or expired."
@@ -1906,8 +1915,10 @@ components:
       type: string
       description: |
         A rule a society sets itself (0068). Quorums are 2 to 9; request days 1
-        to 366; amounts (kobo) 0 or more.
-      enum: [signature_count, withdrawal_quorum, write_off_quorum, withdrawal_request_days, account_floor, guard_threshold]
+        to 366; amounts (kobo) 0 or more. The withdrawal limits (0069): 0 means
+        no limit.
+      enum: [signature_count, withdrawal_quorum, write_off_quorum, withdrawal_request_days, account_floor, guard_threshold,
+             withdrawal_cap_request, withdrawal_cap_month]
 
     ProposeRuleChange:
       type: object

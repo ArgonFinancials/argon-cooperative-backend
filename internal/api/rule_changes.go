@@ -22,11 +22,13 @@ var ruleChangeRefusals = map[string]bool{
 	"rule_change_not_negative": true, "rule_change_setting_known": true, "rule_change_no_change": true,
 	"rule_change_resolution": true, "rule_change_resolution_not_future": true, "rule_change_reason": true,
 	"rule_change_one_at_a_time": true, "rule_change_cannot_reach_quorum": true,
+	"withdrawal_cap_not_negative": true,
 }
 
 var ruleSettings = map[RuleSetting]bool{
 	RuleSettingSignatureCount: true, RuleSettingWithdrawalQuorum: true, RuleSettingWriteOffQuorum: true,
 	RuleSettingWithdrawalRequestDays: true, RuleSettingAccountFloor: true, RuleSettingGuardThreshold: true,
+	RuleSettingWithdrawalCapRequest: true, RuleSettingWithdrawalCapMonth: true,
 }
 
 func (s *server) ProposeRuleChange(ctx context.Context, req ProposeRuleChangeRequestObject) (ProposeRuleChangeResponseObject, error) {
