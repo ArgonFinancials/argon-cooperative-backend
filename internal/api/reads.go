@@ -48,7 +48,7 @@ func (s *server) societyRules(ctx context.Context, society string) (SocietyRules
 	}
 	out.GuardThresholdKobo = magnitudeOf(guard)
 	var capReq, capMonth *int64
-	if err := s.db.QueryRow(ctx, `SELECT withdrawal_cap_request_kobo, withdrawal_cap_month_kobo FROM societies WHERE id = $1`, society).Scan(&capReq, &capMonth); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT withdrawal_cap_request_kobo, withdrawal_cap_month_kobo, loan_min_membership_months FROM societies WHERE id = $1`, society).Scan(&capReq, &capMonth, &out.LoanMinMembershipMonths); err != nil {
 		return out, err
 	}
 	if capReq != nil {

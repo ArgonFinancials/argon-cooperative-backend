@@ -668,5 +668,14 @@ BEGIN
   END IF;
 END $$;
 
+-- 0070: A SOCIETY'S LOAN RULES. The app proposes a loan product's term
+-- through the product-naming form of rule_change_propose.
+DO $$
+BEGIN
+  IF to_regprocedure('rule_change_propose(uuid, uuid, text, bigint, text, date, text, uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION rule_change_propose(uuid, uuid, text, bigint, text, date, text, uuid) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

@@ -22,13 +22,17 @@ var ruleChangeRefusals = map[string]bool{
 	"rule_change_not_negative": true, "rule_change_setting_known": true, "rule_change_no_change": true,
 	"rule_change_resolution": true, "rule_change_resolution_not_future": true, "rule_change_reason": true,
 	"rule_change_one_at_a_time": true, "rule_change_cannot_reach_quorum": true,
-	"withdrawal_cap_not_negative": true,
+	"withdrawal_cap_not_negative": true, "rule_change_product": true, "rule_change_rate_sane": true,
+	"rule_change_term_sane": true, "rule_change_guarantors_sane": true, "rule_change_multiple_sane": true,
+	"rule_change_membership_sane": true,
 }
 
 var ruleSettings = map[RuleSetting]bool{
 	RuleSettingSignatureCount: true, RuleSettingWithdrawalQuorum: true, RuleSettingWriteOffQuorum: true,
 	RuleSettingWithdrawalRequestDays: true, RuleSettingAccountFloor: true, RuleSettingGuardThreshold: true,
 	RuleSettingWithdrawalCapRequest: true, RuleSettingWithdrawalCapMonth: true,
+	RuleSettingLoanRateBp: true, RuleSettingLoanMaxTermMonths: true, RuleSettingLoanGuarantors: true,
+	RuleSettingLoanSavingsMultiplePct: true, RuleSettingLoanMinMembershipMonths: true,
 }
 
 func (s *server) ProposeRuleChange(ctx context.Context, req ProposeRuleChangeRequestObject) (ProposeRuleChangeResponseObject, error) {
@@ -44,10 +48,15 @@ func (s *server) ProposeRuleChange(ctx context.Context, req ProposeRuleChangeReq
 		strings.TrimSpace(b.Reason) == "" || len(b.Reason) > 500 || !ruleSettings[b.Setting] {
 		return ProposeRuleChange400JSONResponse{Code: "bad_request", Message: "name the rule, its new value, the meeting's resolution (reference and date) and why"}, nil
 	}
+	var product *string
+	if b.ProductId != nil {
+		v := b.ProductId.String()
+		product = &v
+	}
 	var request string
 	err := s.onStepUp(ctx, string(auth.ActRuleChangeProposal), b.PinProofId.String(), func(x pgx.Tx, act string) error {
-		return x.QueryRow(ctx, `SELECT rule_change_propose($1, $2, $3, $4, $5, $6, $7)::text`,
-			society, act, string(b.Setting), b.Value, b.ResolutionRef, b.ResolutionDate.Time, b.Reason).Scan(&request)
+		return x.QueryRow(ctx, `SELECT rule_change_propose($1, $2, $3, $4, $5, $6, $7, $8)::text`,
+			society, act, string(b.Setting), b.Value, b.ResolutionRef, b.ResolutionDate.Time, b.Reason, product).Scan(&request)
 	})
 	if err != nil {
 		switch c := refusedBy(err); {
@@ -71,7 +80,7 @@ func (s *server) ProposeRuleChange(ctx context.Context, req ProposeRuleChangeReq
 // ruleChanges: rule_change_state rows matching where (one argument), newest first.
 func (s *server) ruleChanges(ctx context.Context, where string, arg string, limit int) ([]RuleChange, error) {
 	rows, err := s.db.Query(ctx, `SELECT id::text, request_id::text, reference, setting, old_value, new_value, resolution_ref,
-		       resolution_date, reason, proposed_by_name, proposed_at, state, signatures, required, expires_at
+		       resolution_date, reason, proposed_by_name, proposed_at, state, signatures, required, expires_at, product_id::text, product_name
 		  FROM rule_change_state WHERE `+where+` ORDER BY proposed_at DESC, id DESC LIMIT $2`, arg, limit)
 	if err != nil {
 		return nil, err
@@ -82,13 +91,15 @@ func (s *server) ruleChanges(ctx context.Context, where string, arg string, limi
 		var c RuleChange
 		var id, req, setting, state string
 		var date time.Time
+		var product *string
 		if err := rows.Scan(&id, &req, &c.Reference, &setting, &c.OldValue, &c.NewValue, &c.ResolutionRef,
-			&date, &c.Reason, &c.ProposedBy, &c.ProposedAt, &state, &c.Signatures, &c.Required, &c.ExpiresAt); err != nil {
+			&date, &c.Reason, &c.ProposedBy, &c.ProposedAt, &state, &c.Signatures, &c.Required, &c.ExpiresAt, &product, &c.ProductName); err != nil {
 			return nil, err
 		}
 		c.Id, c.RequestId = uuidOf(id), uuidOf(req)
 		c.Setting, c.State = RuleSetting(setting), ApprovalStatus(state)
 		c.ResolutionDate = openapi_types.Date{Time: date}
+		c.ProductId = uuidPtr(product)
 		out = append(out, c)
 	}
 	return out, rows.Err()

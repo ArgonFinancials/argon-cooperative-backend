@@ -339,3 +339,30 @@ func TestApiReads07_AnExecutiveProposesARuleAndTheSignatoriesApproveIt(t *testin
 		t.Fatalf("NOT CARRIED OUT — after both signatures: %d %s; want 10 days, the proposal approved", r.status, r.body)
 	}
 }
+
+func TestApiReads08_ALoanProductsRateIsProposedOnTheProduct(t *testing.T) {
+	lw := newLoanRuleWorld(t)
+	w := &readsAPI{api: &mapi{srv: apiServer(t)}}
+	_, err := db.Exec(bg(), `SELECT operator_set_loan_min_membership($1, 6, $2, $3, 'Minutes 2026/21', current_date, 'six months first')`, lw.c.s.id, opName, opHost)
+	fixture(t, err, "six months' membership before borrowing")
+	var made struct {
+		ProductId   *string `json:"productId"`
+		ProductName *string `json:"productName"`
+		NewValue    int64   `json:"newValue"`
+	}
+	r := w.api.onTok(t, http.MethodPost, signIn(t, lw.sec), "/societies/"+lw.c.s.id+"/rule-changes", map[string]any{
+		"pinProofId": stepUp(t, lw.sec, "rule_change_proposal"), "setting": "loan_rate_bp", "value": 500, "productId": lw.product,
+		"resolutionRef": "AGM-2026-12", "resolutionDate": "2026-11-30", "reason": "the members agreed 5%"})
+	json.Unmarshal(r.body, &made)
+	if r.status != http.StatusCreated || made.ProductId == nil || *made.ProductId != lw.product || made.ProductName == nil || made.NewValue != 500 {
+		t.Fatalf("NOT PROPOSED — 5%% on the flat-rate product: %d %s; want 201 naming the product", r.status, r.body)
+	}
+	var rules struct {
+		Months int `json:"loanMinMembershipMonths"`
+	}
+	r = w.api.onTok(t, http.MethodGet, signIn(t, lw.s1), "/societies/"+lw.c.s.id+"/settings", nil)
+	json.Unmarshal(r.body, &rules)
+	if r.status != http.StatusOK || rules.Months != 6 {
+		t.Fatalf("NOT SHOWN — the months of membership before borrowing: %d %s; want 6", r.status, r.body)
+	}
+}

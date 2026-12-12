@@ -23,10 +23,15 @@ func (f *fakeAPI) ProposeRuleChange(ctx context.Context, req api.ProposeRuleChan
 		return api.ProposeRuleChange404JSONResponse{Code: "not_found", Message: "no such society"}, nil
 	}
 	b := req.Body
+	var product *string
+	if b.ProductId != nil && f.brk != "rule_product_dropped" {
+		v := b.ProductId.String()
+		product = &v
+	}
 	var request string
 	err := f.onAct(ctx, "rule_change_proposal", b.PinProofId.String(), func(x pgx.Tx, act string) error {
-		return x.QueryRow(ctx, `SELECT rule_change_propose($1, $2, $3, $4, $5, $6, $7)::text`,
-			society, act, string(b.Setting), b.Value, b.ResolutionRef, b.ResolutionDate.Time, b.Reason).Scan(&request)
+		return x.QueryRow(ctx, `SELECT rule_change_propose($1, $2, $3, $4, $5, $6, $7, $8)::text`,
+			society, act, string(b.Setting), b.Value, b.ResolutionRef, b.ResolutionDate.Time, b.Reason, product).Scan(&request)
 	})
 	if err != nil {
 		var pe *pgconn.PgError
@@ -57,7 +62,7 @@ func (f *fakeAPI) ProposeRuleChange(ctx context.Context, req api.ProposeRuleChan
 
 func (f *fakeAPI) refRuleChanges(ctx context.Context, where, arg string) ([]api.RuleChange, error) {
 	rows, err := f.db.Query(ctx, `SELECT id::text, request_id::text, reference, setting, old_value, new_value, resolution_ref,
-		       resolution_date, reason, proposed_by_name, proposed_at, state, signatures, required, expires_at
+		       resolution_date, reason, proposed_by_name, proposed_at, state, signatures, required, expires_at, product_id::text, product_name
 		  FROM rule_change_state WHERE `+where+` ORDER BY proposed_at DESC, id DESC LIMIT 20`, arg)
 	if err != nil {
 		return nil, err
@@ -68,12 +73,14 @@ func (f *fakeAPI) refRuleChanges(ctx context.Context, where, arg string) ([]api.
 		var c api.RuleChange
 		var id, req, setting, state string
 		var date time.Time
+		var product *string
 		if err := rows.Scan(&id, &req, &c.Reference, &setting, &c.OldValue, &c.NewValue, &c.ResolutionRef,
-			&date, &c.Reason, &c.ProposedBy, &c.ProposedAt, &state, &c.Signatures, &c.Required, &c.ExpiresAt); err != nil {
+			&date, &c.Reason, &c.ProposedBy, &c.ProposedAt, &state, &c.Signatures, &c.Required, &c.ExpiresAt, &product, &c.ProductName); err != nil {
 			return nil, err
 		}
 		c.Id, c.RequestId, c.Setting, c.State = uuidOf(id), uuidOf(req), api.RuleSetting(setting), api.ApprovalStatus(state)
 		c.ResolutionDate = openapi_types.Date{Time: date}
+		c.ProductId = uuidPtr(product)
 		out = append(out, c)
 	}
 	return out, rows.Err()

@@ -1768,7 +1768,7 @@ components:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
                  accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes, proposals,
-                 withdrawalCapRequestKobo, withdrawalCapMonthKobo]
+                 withdrawalCapRequestKobo, withdrawalCapMonthKobo, loanMinMembershipMonths]
       description: |
         The society's rules as the database holds them, for its officers. Set by
         Argon staff or the operator on the society's resolution (0014, 0051), or
@@ -1788,6 +1788,7 @@ components:
           description: "The large-withdrawal threshold (0001)."
           allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
+        loanMinMembershipMonths: { type: integer, description: "Months a member belongs before applying for a loan (0070); 0: no wait." }
         withdrawalCapRequestKobo:
           nullable: true
           description: "The most one withdrawal request may ask (0069); null: no limit."
@@ -1916,9 +1917,13 @@ components:
       description: |
         A rule a society sets itself (0068). Quorums are 2 to 9; request days 1
         to 366; amounts (kobo) 0 or more. The withdrawal limits (0069): 0 means
-        no limit.
+        no limit. Loans (0070), each on one loan product (productId): rate in
+        basis points 0 to 10000, longest term 1 to 120 months, guarantors 0 to
+        9, savings multiple as a percentage 1 to 100000 (300 is 3 times); and
+        for the society, months of membership before applying, 0 to 120.
       enum: [signature_count, withdrawal_quorum, write_off_quorum, withdrawal_request_days, account_floor, guard_threshold,
-             withdrawal_cap_request, withdrawal_cap_month]
+             withdrawal_cap_request, withdrawal_cap_month,
+             loan_rate_bp, loan_max_term_months, loan_guarantors, loan_savings_multiple_pct, loan_min_membership_months]
 
     ProposeRuleChange:
       type: object
@@ -1931,11 +1936,12 @@ components:
         resolutionRef: { type: string, minLength: 1, maxLength: 200, description: "The meeting's resolution (minutes reference)." }
         resolutionDate: { type: string, format: date, description: "When it was passed; not in the future." }
         reason: { type: string, minLength: 1, maxLength: 500 }
+        productId: { type: string, format: uuid, description: "The loan product, for loan_rate_bp, loan_max_term_months, loan_guarantors and loan_savings_multiple_pct; absent otherwise." }
 
     RuleChange:
       type: object
       required: [id, requestId, reference, setting, oldValue, newValue, resolutionRef, resolutionDate, reason,
-                 proposedBy, proposedAt, state, signatures, required, expiresAt]
+                 proposedBy, proposedAt, state, signatures, required, expiresAt, productId, productName]
       properties:
         id: { type: string, format: uuid }
         requestId: { type: string, format: uuid, description: "The approval request the signatories sign." }
@@ -1947,6 +1953,8 @@ components:
         resolutionDate: { type: string, format: date }
         reason: { type: string }
         proposedBy: { type: string, description: "The proposer's name." }
+        productId: { type: string, format: uuid, nullable: true, description: "The loan product a loan term changes (0070); null for a society rule." }
+        productName: { type: string, nullable: true }
         proposedAt: { type: string, format: date-time }
         state: { $ref: '#/components/schemas/ApprovalStatus' }
         signatures: { type: integer }
@@ -5708,7 +5716,7 @@ paths:
           description: "No such society, or one the caller holds no current post in."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
-          description: "rule_change_quorum_at_least_two, rule_change_days_sane, rule_change_not_negative, rule_change_no_change, rule_change_resolution, rule_change_resolution_not_future, rule_change_reason, rule_change_one_at_a_time, rule_change_cannot_reach_quorum; the message says what to do."
+          description: "rule_change_quorum_at_least_two, rule_change_days_sane, rule_change_not_negative, rule_change_no_change, rule_change_resolution, rule_change_resolution_not_future, rule_change_reason, rule_change_one_at_a_time, rule_change_cannot_reach_quorum, rule_change_product (a loan term names one of the society's products; a society rule names none), rule_change_rate_sane, rule_change_term_sane, rule_change_guarantors_sane, rule_change_multiple_sane, rule_change_membership_sane; the message says what to do."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /societies/{societyId}/members/standing:
