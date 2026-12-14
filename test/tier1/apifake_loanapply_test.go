@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -323,4 +324,119 @@ func (f *fakeAPI) RepayLoanFromSavings(ctx context.Context, req api.RepayLoanFro
 		return nil, err
 	}
 	return api.RepayLoanFromSavings201JSONResponse(p), nil
+}
+
+// ---- 0072: a society on its own bank records its loans' money ------------------------
+//
+//	own_loan_any_officer_records   any officer records, the chairman too: no duty asked
+//	own_loan_retry_records_twice   the Idempotency-Key is not looked up: a retry is recorded again
+//	own_loan_refusal_500           the database's refusal is a 500, not a 422 by name
+
+func (f *fakeAPI) ownLoanRecorder(ctx context.Context, society, loan string) (post string, found bool) {
+	caller := ctx.Value(ctxUser{}).(string)
+	if !f.officerHere(ctx, caller, society) {
+		return "", false
+	}
+	var n int
+	f.db.QueryRow(ctx, `SELECT count(*)::int FROM loans WHERE id = $1 AND society_id = $2`, loan, society).Scan(&n)
+	if n == 0 {
+		return "", false
+	}
+	return f.moneyPost(ctx, caller, society, moneyRecorders, f.brk == "own_loan_any_officer_records"), true
+}
+
+func (f *fakeAPI) RecordLoanDisbursement(ctx context.Context, req api.RecordLoanDisbursementRequestObject) (api.RecordLoanDisbursementResponseObject, error) {
+	society, loan := req.SocietyId.String(), req.LoanId.String()
+	post, found := f.ownLoanRecorder(ctx, society, loan)
+	if !found {
+		return api.RecordLoanDisbursement404JSONResponse{Code: "not_found", Message: "no such loan"}, nil
+	}
+	if post == "" {
+		return api.RecordLoanDisbursement403JSONResponse(moneyNotPermittedRecord), nil
+	}
+	b := req.Body
+	if b == nil || strings.TrimSpace(b.Reference) == "" {
+		return api.RecordLoanDisbursement400JSONResponse{Code: "bad_request", Message: "a reference is required"}, nil
+	}
+	if post != "treasurer" && post != "secretary" { // the break's chairman: the database asks the post
+		post = "treasurer"
+	}
+	err := f.onAct(ctx, "withdrawal_payout", b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT loan_record_disbursement($1, $2, $3, $4::date, $5)`, loan, act, post, b.ValueDate.Format("2006-01-02"), strings.TrimSpace(b.Reference))
+		return err
+	})
+	if err != nil {
+		if lockStepUpRefused[pgConstraint(err)] {
+			return api.RecordLoanDisbursement403JSONResponse(stepUpNeeded("withdrawal_payout")), nil
+		}
+		if pgConstraint(err) == "loan_disbursed_once" || strings.Contains(err.Error(), "loan_disbursed_once") {
+			return api.RecordLoanDisbursement422JSONResponse{Code: "loan_disbursed_once", Message: "already recorded as paid out"}, nil
+		}
+		if code, msg, ok := refDBRefusal(err); ok && f.brk != "own_loan_refusal_500" {
+			return api.RecordLoanDisbursement422JSONResponse{Code: code, Message: msg}, nil
+		}
+		return nil, err
+	}
+	p, err := f.loanPosition(ctx, loan, refToday())
+	if err != nil {
+		return nil, err
+	}
+	return api.RecordLoanDisbursement201JSONResponse(p), nil
+}
+
+func (f *fakeAPI) RecordLoanRepayment(ctx context.Context, req api.RecordLoanRepaymentRequestObject) (api.RecordLoanRepaymentResponseObject, error) {
+	society, loan := req.SocietyId.String(), req.LoanId.String()
+	post, found := f.ownLoanRecorder(ctx, society, loan)
+	if !found {
+		return api.RecordLoanRepayment404JSONResponse{Code: "not_found", Message: "no such loan"}, nil
+	}
+	if post == "" {
+		return api.RecordLoanRepayment403JSONResponse(moneyNotPermittedRecord), nil
+	}
+	b := req.Body
+	if b == nil || strings.TrimSpace(b.Reference) == "" {
+		return api.RecordLoanRepayment400JSONResponse{Code: "bad_request", Message: "a reference is required"}, nil
+	}
+	key := req.Params.IdempotencyKey
+	if f.brk == "own_loan_retry_records_twice" {
+		key += "-" + digest()[:8]
+	}
+	var seen string
+	f.db.QueryRow(ctx, `SELECT coalesce(loan_id::text, '-') FROM ledger_entries WHERE society_id = $1 AND client_reference = $2`, society, key).Scan(&seen)
+	if seen != "" {
+		if seen != loan {
+			return api.RecordLoanRepayment409JSONResponse{Code: "key_used", Message: "this key names another record"}, nil
+		}
+		p, err := f.loanPosition(ctx, loan, refToday())
+		if err != nil {
+			return nil, err
+		}
+		return api.RecordLoanRepayment200JSONResponse(p), nil
+	}
+	amount, ok := magnitude(b.AmountKobo)
+	if !ok {
+		return api.RecordLoanRepayment400JSONResponse{Code: "bad_request", Message: "amountKobo is a non-negative kobo string"}, nil
+	}
+	if post != "treasurer" && post != "secretary" {
+		post = "treasurer"
+	}
+	err := f.onAct(ctx, "contribution_record", b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT loan_record_repayment($1, $2, $3, $4::date, $5, $6, $7)`,
+			loan, act, post, b.ValueDate.Format("2006-01-02"), amount, strings.TrimSpace(b.Reference), key)
+		return err
+	})
+	if err != nil {
+		if lockStepUpRefused[pgConstraint(err)] {
+			return api.RecordLoanRepayment403JSONResponse(stepUpNeeded("contribution_record")), nil
+		}
+		if code, msg, ok := refDBRefusal(err); ok && f.brk != "own_loan_refusal_500" {
+			return api.RecordLoanRepayment422JSONResponse{Code: code, Message: msg}, nil
+		}
+		return nil, err
+	}
+	p, err := f.loanPosition(ctx, loan, refToday())
+	if err != nil {
+		return nil, err
+	}
+	return api.RecordLoanRepayment201JSONResponse(p), nil
 }

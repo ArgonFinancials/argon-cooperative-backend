@@ -2215,6 +2215,24 @@ components:
         amountKobo: { $ref: '#/components/schemas/Magnitude' }
         pinProofId: { type: string, format: uuid, description: "A proof for loan_prepayment." }
 
+    RecordLoanDisbursement:
+      type: object
+      required: [reference, valueDate, pinProofId]
+      properties:
+        reference: { type: string, minLength: 1, maxLength: 100, description: "The bank's reference for the transfer to the borrower, or the cash receipt's number." }
+        valueDate: { type: string, format: date, description: "When the money left the society's bank. Never a day still to come." }
+        pinProofId: { type: string, format: uuid, description: "A proof for withdrawal_payout, minted by the recorder." }
+
+    RecordLoanRepayment:
+      type: object
+      required: [amountKobo, reference, valueDate, pinProofId]
+      properties:
+        amountKobo:
+          $ref: '#/components/schemas/Magnitude'
+          description: What the borrower paid in. Not zero; never more than the loan still owes (record the rest as a contribution).
+        reference: { type: string, minLength: 1, maxLength: 100, description: "The bank's reference for the transfer in, or the cash receipt's number." }
+        valueDate: { type: string, format: date, description: "When the money arrived. Never a day still to come." }
+        pinProofId: { type: string, format: uuid, description: "A proof for contribution_record, minted by the recorder." }
     LoanBook:
       type: object
       required: [asOf, loans]
@@ -4982,6 +5000,95 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /societies/{societyId}/loans/{loanId}/disbursement:
+    post:
+      operationId: recordLoanDisbursement
+      x-argon-built: true
+      summary: A society on its own bank records a loan paid from its bank, on the recorder's own PIN
+      description: |
+        0072. Only for a society on its own bank (a society on the wallet is
+        paid at the last signature, 0062). The treasurer or secretary records
+        the approved loan as paid to the borrower from the society's bank,
+        naming the bank's reference. Never the borrower or a guarantor
+        (LEDGER_CONTRACT §10). Every rule a disbursement meets still holds:
+        approved, guaranteed, once, exactly the principal.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: loanId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RecordLoanDisbursement' } } }
+      responses:
+        '201':
+          description: Recorded. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (an executive without the recording duty); step_up_required (no valid proof for withdrawal_payout)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society or loan, or not one the caller is an officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: loan_record_own_bank, loan_record_not_borrowers, loan_record_not_guarantors, loan_record_not_future, loan_record_reference, loan_disbursement_approved, loan_guarantors_met, loan_disbursed_once."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/loans/{loanId}/repayments:
+    post:
+      operationId: recordLoanRepayment
+      x-argon-built: true
+      summary: A society on its own bank records a repayment paid into its bank or in cash, on the recorder's own PIN
+      description: |
+        0072. Only for a society on its own bank. Split in the loan's ratio
+        (0059); never beyond what the loan still owes. Never recorded by the
+        borrower or a guarantor (LEDGER_CONTRACT §10).
+
+        Idempotency-Key is the client's reference for this repayment, minted
+        once and reused on every retry: a repeat answers 200 with the loan's
+        position and writes nothing.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: loanId, in: path, required: true, schema: { type: string, format: uuid } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9_-]+$' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RecordLoanRepayment' } } }
+      responses:
+        '201':
+          description: Recorded. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '200':
+          description: Already recorded under this Idempotency-Key. NOTHING WAS WRITTEN. The loan's position today.
+          content: { application/json: { schema: { $ref: '#/components/schemas/LoanPosition' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (an executive without the recording duty); step_up_required (no valid proof for contribution_record)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society or loan, or not one the caller is an officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: "key_used: this Idempotency-Key already names another record."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: loan_record_own_bank, loan_record_not_borrowers, loan_record_not_guarantors, loan_record_not_future, loan_record_reference, loan_record_positive, loan_record_within_owed, loan_repaid_after_disbursement, loan_written_off; the message carries the figures."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   # ---- Approvals. Who reads a request: an officer of its society holding a
   # current post (the auditor included), or the request's member. Anyone else:

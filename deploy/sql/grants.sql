@@ -685,5 +685,14 @@ BEGIN
   END IF;
 END $$;
 
+-- 0072: a society on its own bank records its loans' money.
+DO $$
+BEGIN
+  IF to_regprocedure('loan_record_disbursement(uuid, uuid, text, date, text)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION loan_record_disbursement(uuid, uuid, text, date, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION loan_record_repayment(uuid, uuid, text, date, bigint, text, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;
