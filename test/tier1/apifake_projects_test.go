@@ -277,3 +277,52 @@ func (f *fakeAPI) AskProjectPayout(ctx context.Context, req api.AskProjectPayout
 	}
 	return api.AskProjectPayout201JSONResponse(p), nil
 }
+
+// ---- 0073: a society on its own bank records its project paid ------------------------
+//
+//	record_any_officer    any officer records the payment, the chairman too: no duty asked
+//	record_refusal_500    the database's refusal is a 500, not a 422 by name
+
+func (f *fakeAPI) RecordProjectPayout(ctx context.Context, req api.RecordProjectPayoutRequestObject) (api.RecordProjectPayoutResponseObject, error) {
+	project := req.ProjectId.String()
+	caller := ctx.Value(ctxUser{}).(string)
+	society := f.refProjectSociety(ctx, project)
+	if society == "" || !f.officerHere(ctx, caller, society) {
+		return api.RecordProjectPayout404JSONResponse{Code: "not_found", Message: "no such project"}, nil
+	}
+	post := f.moneyPost(ctx, caller, society, moneyRecorders, f.brk == "record_any_officer")
+	if post == "" {
+		return api.RecordProjectPayout403JSONResponse(moneyNotPermittedRecord), nil
+	}
+	if post != "treasurer" && post != "secretary" {
+		post = "treasurer"
+	}
+	b := req.Body
+	if b == nil || b.Reference == "" {
+		return api.RecordProjectPayout400JSONResponse{Code: "bad_request", Message: "a reference is required"}, nil
+	}
+	err := f.onAct(ctx, "withdrawal_payout", b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT project_record_payout($1, $2, $3, $4::date, $5)`, project, act, post, b.ValueDate.Format("2006-01-02"), b.Reference)
+		return err
+	})
+	if err != nil {
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) || pe.ConstraintName == "" {
+			return nil, err
+		}
+		switch c := pe.ConstraintName; c {
+		case "act_needs_pin_proof", "act_proof_for_this_act", "proof_minted_elsewhere", "project_record_act_kind", "project_record_same_transaction":
+			return api.RecordProjectPayout403JSONResponse(stepUpNeeded("withdrawal_payout")), nil
+		default:
+			if f.brk == "record_refusal_500" {
+				return nil, err
+			}
+			return api.RecordProjectPayout422JSONResponse{Code: c, Message: pe.Message}, nil
+		}
+	}
+	p, err := f.refProject(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return api.RecordProjectPayout201JSONResponse(p), nil
+}

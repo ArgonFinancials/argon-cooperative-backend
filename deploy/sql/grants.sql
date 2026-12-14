@@ -694,5 +694,13 @@ BEGIN
   END IF;
 END $$;
 
+-- 0073: a society on its own bank records its project paid from its bank.
+DO $$
+BEGIN
+  IF to_regprocedure('project_record_payout(uuid, uuid, text, date, text)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION project_record_payout(uuid, uuid, text, date, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

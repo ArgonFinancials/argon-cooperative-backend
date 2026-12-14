@@ -1910,6 +1910,14 @@ components:
           format: uuid
           description: "The latest payout request (0067), signed on the approvals the signatories already use (kind project_funding). Absent before one is asked for."
 
+    RecordProjectPayout:
+      type: object
+      required: [reference, valueDate, pinProofId]
+      properties:
+        reference: { type: string, minLength: 1, maxLength: 100, description: "The bank's reference for the transfer to the supplier." }
+        valueDate: { type: string, format: date, description: "When the money left the society's bank. Never a day still to come." }
+        pinProofId: { type: string, format: uuid, description: "A proof for withdrawal_payout, minted by the recorder." }
+
     ProjectPayee:
       type: object
       required: [accountNumber, bankCode, payeeName, checked, found, recordedAt]
@@ -4888,6 +4896,44 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "project_payout_funded (not funded, or refunded), project_payout_once (already asked for, being paid or paid), project_payout_needs_payee (no payee VFD has found), withdrawal_quorum_unset."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /projects/{projectId}/payout-record:
+    post:
+      operationId: recordProjectPayout
+      x-argon-built: true
+      summary: A society on its own bank records its project paid to the supplier from its bank, on the recorder's own PIN
+      description: |
+        0073. Only for a society on its own bank, after the signatories have
+        approved the payout (the last signature holds the whole committed
+        sum: no Argon charges). The treasurer or secretary pays the supplier
+        from the society's bank, then records it here, naming the bank's
+        reference. Never the officer who named the payee, nor the signatory
+        whose signature placed the hold (LEDGER_CONTRACT §10).
+      security: [{ session: [] }]
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RecordProjectPayout' } } }
+      responses:
+        '201':
+          description: "Recorded; the project now (state paid)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (an executive without the recording duty); step_up_required (no valid proof for withdrawal_payout)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: "No such project, or one in a society the caller is no officer of."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: project_record_own_bank, project_record_needs_hold (not approved, or already recorded), project_record_not_payee_setter, authoriser_never_records, project_record_not_future, project_record_reference."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

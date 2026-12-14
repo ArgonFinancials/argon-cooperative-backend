@@ -146,3 +146,40 @@ func TestApiProject04_AnOfficerNamesThePayeeAndAsksForThePayout(t *testing.T) {
 		t.Fatalf("NOT ASKED — the payout once VFD found the payee: %d %s; want 201, paying, the request, the payee found", r.status, r.body)
 	}
 }
+
+// 0073: a society on its own bank: the payee named is what the signatories
+// sign, no VFD check; the treasurer records the payment from the society's
+// bank; the chairman, without the recording duty, is told so; once.
+func TestApiProject05_AnOwnBankSocietyRecordsThePaymentToTheSupplier(t *testing.T) {
+	pw := newOwnPayWorld(t)
+	w := &projectAPI{projWorld: pw.projWorld, api: &mapi{srv: apiServer(t)}}
+	var v struct {
+		projectView
+		PayoutRequestId string `json:"payoutRequestId"`
+	}
+	if r := w.call(t, http.MethodPut, pw.sec, "/projects/"+pw.p+"/payee", map[string]any{"accountNumber": payeeAcct, "bankCode": testBank,
+		"payeeName": "Rice Sellers Ltd", "pinProofId": stepUp(t, pw.sec, "project_payee")}, &v); r.status != http.StatusOK {
+		t.Fatalf("NOT NAMED — the secretary names the supplier's account: %d %s", r.status, r.body)
+	}
+	if r := w.call(t, http.MethodPost, pw.sec, "/projects/"+pw.p+"/payout", map[string]any{"pinProofId": stepUp(t, pw.sec, "project_payout_request")}, &v); r.status != http.StatusCreated || v.PayoutRequestId == "" {
+		t.Fatalf("NOT ASKED — the payout on its own bank, the payee not checked by VFD: %d %s; want 201", r.status, r.body)
+	}
+	fixture(t, pw.c.s.sign(v.PayoutRequestId, pw.s1Mem, "treasurer"), "the treasurer signs")
+	fixture(t, pw.c.s.sign(v.PayoutRequestId, pw.s2Mem, "chairman"), "the chairman signs, the last")
+	record := func(user string) resp {
+		return w.call(t, http.MethodPost, user, "/projects/"+pw.p+"/payout-record", map[string]any{"reference": "FBN/TRF/RICE-001",
+			"valueDate": lagosDay(0), "pinProofId": stepUp(t, user, "withdrawal_payout")}, &v)
+	}
+	if r := record(pw.borrower); r.status != http.StatusNotFound {
+		t.Fatalf("FOUND — a member who is no officer recording it: %d %s; want 404", r.status, r.body)
+	}
+	if r := record(pw.s2); r.status != http.StatusForbidden || codeOf(r) != "not_permitted" {
+		t.Fatalf("RECORDED — by the chairman, who has no recording duty: %d %s; want 403 not_permitted", r.status, r.body)
+	}
+	if r := record(pw.s1); r.status != http.StatusCreated || v.State != "paid" {
+		t.Fatalf("NOT RECORDED — the treasurer's record of the supplier paid: %d %s; want 201, paid", r.status, r.body)
+	}
+	if r := record(pw.s1); r.status != http.StatusUnprocessableEntity || codeOf(r) != "project_record_needs_hold" {
+		t.Fatalf("RECORDED TWICE — the same payout again: %d %s; want 422 project_record_needs_hold", r.status, r.body)
+	}
+}

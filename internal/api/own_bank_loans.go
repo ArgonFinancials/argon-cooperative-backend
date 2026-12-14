@@ -160,3 +160,61 @@ func (s *server) RecordLoanRepayment(ctx context.Context, req RecordLoanRepaymen
 	}
 	return RecordLoanRepayment201JSONResponse(p), nil
 }
+
+// 0073: a society on its own bank records its project paid to the supplier
+// from its bank, after the signatories' approval.
+var projectRecordRefusals = map[string]bool{
+	"project_record_own_bank": true, "project_record_needs_hold": true, "project_record_not_payee_setter": true,
+	"authoriser_never_records": true, "project_record_not_future": true, "project_record_reference": true,
+	"project_record_by_recorder": true,
+}
+
+func (s *server) RecordProjectPayout(ctx context.Context, req RecordProjectPayoutRequestObject) (RecordProjectPayoutResponseObject, error) {
+	project := req.ProjectId.String()
+	society, err := s.projectSociety(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	officer := false
+	if society != "" {
+		if officer, err = s.officerHere(ctx, society); err != nil {
+			return nil, err
+		}
+	}
+	if !officer {
+		return RecordProjectPayout404JSONResponse(notFound("project")), nil
+	}
+	post, err := s.dutyPost(ctx, society, moneyRecorders)
+	if err != nil {
+		return nil, err
+	}
+	if post == "" {
+		return RecordProjectPayout403JSONResponse(notPermittedRecord), nil
+	}
+	b := req.Body
+	if b == nil {
+		return RecordProjectPayout400JSONResponse{Code: "bad_request", Message: "a body is required"}, nil
+	}
+	ref, ok := referenceOk(b.Reference)
+	if !ok {
+		return RecordProjectPayout400JSONResponse{Code: "bad_request", Message: "name the bank's reference for the transfer (at most 100 characters)"}, nil
+	}
+	err = s.onStepUp(ctx, string(auth.ActWithdrawalPayout), b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `SELECT project_record_payout($1, $2, $3, $4::date, $5)`, project, act, post, b.ValueDate.Format("2006-01-02"), ref)
+		return err
+	})
+	if err != nil {
+		switch c := refusedBy(err); {
+		case stepUpRefused[c] || c == "project_record_act_kind" || c == "project_record_same_transaction":
+			return RecordProjectPayout403JSONResponse(stepUpProblem(string(auth.ActWithdrawalPayout))), nil
+		case projectRecordRefusals[c]:
+			return RecordProjectPayout422JSONResponse{Code: c, Message: dbMessage(err)}, nil
+		}
+		return nil, err
+	}
+	p, err := s.project(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	return RecordProjectPayout201JSONResponse(p), nil
+}
