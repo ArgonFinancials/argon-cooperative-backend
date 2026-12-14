@@ -1910,6 +1910,71 @@ components:
           format: uuid
           description: "The latest payout request (0067), signed on the approvals the signatories already use (kind project_funding). Absent before one is asked for."
 
+    PaymentReportNew:
+      type: object
+      required: [purpose, amountKobo, paidOn, reference, receipt]
+      properties:
+        purpose: { type: string, enum: [contribution, loan_repayment], description: "Into the member's savings, or onto their own loan." }
+        loanId: { type: string, format: uuid, description: "Required for loan_repayment: the member's own loan." }
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        paidOn: { type: string, format: date, description: "When the member paid. Never a day still to come." }
+        reference: { type: string, minLength: 1, maxLength: 100, description: "The bank's reference for the transfer, or the cash receipt's number." }
+        receipt: { $ref: '#/components/schemas/PaymentReceipt' }
+
+    PaymentReceipt:
+      type: object
+      required: [contentType, dataBase64]
+      description: "The receipt's file, base64. At most 700 KB before encoding: the app shrinks a photo before sending it (the API takes no more than 1 MB)."
+      properties:
+        contentType: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+        dataBase64: { type: string, maxLength: 960000 }
+
+    PaymentReport:
+      type: object
+      required: [id, societyId, memberId, memberName, purpose, amountKobo, paidOn, reference, receiptType, reportedAt, state]
+      description: |
+        A member's report of a payment into their society's own bank, or in
+        cash (0075). state: pending (an executive has not decided it),
+        confirmed (recorded: entryId names the entry), rejected (reason says why).
+      properties:
+        id: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        memberId: { type: string, format: uuid }
+        memberName: { type: string }
+        purpose: { type: string, enum: [contribution, loan_repayment] }
+        loanId: { type: string, format: uuid }
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        paidOn: { type: string, format: date }
+        reference: { type: string }
+        receiptType: { type: string }
+        reportedAt: { type: string, format: date-time }
+        state: { type: string, enum: [pending, confirmed, rejected] }
+        decidedAt: { type: string, format: date-time }
+        reason: { type: string, description: "Why it was rejected." }
+        entryId: { type: string, format: uuid, description: "The entry its confirmation posted." }
+
+    PaymentReportList:
+      type: object
+      required: [reports]
+      properties:
+        reports:
+          type: array
+          description: Newest first, at most 200.
+          items: { $ref: '#/components/schemas/PaymentReport' }
+
+    DecidePaymentReport:
+      type: object
+      required: [pinProofId]
+      properties:
+        pinProofId: { type: string, format: uuid, description: "A proof for contribution_record, minted by the decider." }
+
+    RejectPaymentReport:
+      type: object
+      required: [reason, pinProofId]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Why, so the member can put it right." }
+        pinProofId: { type: string, format: uuid, description: "A proof for contribution_record, minted by the decider." }
+
     RecordProjectPayout:
       type: object
       required: [reference, valueDate, pinProofId]
@@ -4934,6 +4999,159 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "The database's refusal, its name as the code: project_record_own_bank, project_record_needs_hold (not approved, or already recorded), project_record_not_payee_setter, authoriser_never_records, project_record_not_future, project_record_reference."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /members/{memberId}/payment-reports:
+    post:
+      operationId: reportPayment
+      x-argon-built: true
+      summary: A member of a society on its own bank reports a payment they made, with its receipt
+      description: |
+        0075. Nothing moves until the treasurer or secretary confirms it. Only
+        the member themselves; only a society on its own bank.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReportNew' } } }
+      responses:
+        '201':
+          description: Reported; pending.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReport' } } }
+        '400':
+          description: "bad_request: malformed (the receipt not base64, among others)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or not the caller's own.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: payment_report_own_bank, payment_report_own_loan, payment_report_positive, payment_report_not_future, payment_report_reference, payment_report_receipt."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    get:
+      operationId: listMemberPaymentReports
+      x-argon-built: true
+      summary: A member's payment reports (the member, or an officer of their society)
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReportList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such member, or one the caller may not read.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/payment-reports:
+    get:
+      operationId: listSocietyPaymentReports
+      x-argon-built: true
+      summary: The society's payment reports, for its officers to check against its bank
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: state, in: query, required: false, schema: { type: string, enum: [pending, confirmed, rejected] } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReportList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /payment-reports/{reportId}/receipt:
+    get:
+      operationId: getPaymentReceipt
+      x-argon-built: true
+      summary: A payment report's receipt (the member, or an officer of their society)
+      security: [{ session: [] }]
+      parameters:
+        - { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReceipt' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such report, or one the caller may not read.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /payment-reports/{reportId}/confirmation:
+    post:
+      operationId: confirmPaymentReport
+      x-argon-built: true
+      summary: The treasurer or secretary confirms a payment report, on their own PIN; the money is recorded
+      description: |
+        0075. A contribution credits the member's savings; a repayment is
+        split in the loan's ratio (0072). Never the reporter (LEDGER_CONTRACT
+        §10), nor, for a repayment, a guarantor of the loan.
+      security: [{ session: [] }]
+      parameters:
+        - { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DecidePaymentReport' } } }
+      responses:
+        '201':
+          description: Confirmed; the report now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReport' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (an officer without the recording duty); step_up_required (no valid proof for contribution_record)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such report, or one in a society the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: payment_report_not_reporters, payment_report_once, loan_record_not_guarantors, loan_record_within_owed, contribution_not_recorded_by_beneficiary."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /payment-reports/{reportId}/rejection:
+    post:
+      operationId: rejectPaymentReport
+      x-argon-built: true
+      summary: The treasurer or secretary rejects a payment report, saying why, on their own PIN
+      security: [{ session: [] }]
+      parameters:
+        - { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/RejectPaymentReport' } } }
+      responses:
+        '201':
+          description: Rejected; the report now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/PaymentReport' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (an officer without the recording duty); step_up_required (no valid proof for contribution_record)."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such report, or one in a society the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: payment_report_not_reporters, payment_report_once, payment_report_says_why."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:

@@ -702,5 +702,18 @@ BEGIN
   END IF;
 END $$;
 
+-- 0075: a member of a society on its own bank reports a payment with its
+-- receipt; the treasurer or secretary confirms or rejects it. Read by the
+-- app; written only through the functions.
+DO $$
+BEGIN
+  IF to_regclass('public.payment_reports') IS NOT NULL THEN
+    GRANT SELECT ON payment_reports, payment_report_decisions TO argon_app;
+    GRANT EXECUTE ON FUNCTION payment_report_file(uuid, uuid, text, uuid, bigint, date, text, bytea, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION payment_report_confirm(uuid, uuid, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION payment_report_reject(uuid, uuid, text, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

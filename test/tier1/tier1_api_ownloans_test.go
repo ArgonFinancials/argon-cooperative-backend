@@ -8,6 +8,7 @@
 package tier1
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -58,5 +59,92 @@ func TestApiBorrow06_AnExecutiveRecordsAnOwnBankLoansMoney(t *testing.T) {
 	}
 	if r := in(flatPrincipal+flatInterest*flatTerm, "REPAY-"+digest()[:16]); r.status != http.StatusUnprocessableEntity || codeOf(r) != "loan_record_within_owed" {
 		t.Fatalf("NOT NAMED — more than the loan still owes: %d %s; want 422 loan_record_within_owed", r.status, r.body)
+	}
+}
+
+// 0075: a member reports a payment into the society's own bank with its
+// receipt; the treasurer confirms it into their savings, once, or rejects
+// another saying why. The receipt and the society's list are the member's
+// and the executives', no one else's; the chairman, without the recording
+// duty, is told so.
+func TestApiBorrow07_AMembersPaymentReportIsConfirmedByAnExecutive(t *testing.T) {
+	w := newBorrowAPI(t)
+	fixture(t, ownBank(w.c.s.id), "the society on its own bank")
+	ow := &ownLoanWorld{w.flatWorld}
+	photo := base64.StdEncoding.EncodeToString(jpegReceipt)
+	file := func(user, member, ref string) resp {
+		return w.api.call(t, http.MethodPost, user, "/members/"+member+"/payment-reports", map[string]any{"purpose": "contribution",
+			"amountKobo": "500000", "paidOn": lagosDay(0), "reference": ref, "receipt": map[string]any{"contentType": "image/jpeg", "dataBase64": photo}})
+	}
+	var rep struct {
+		Id      string  `json:"id"`
+		State   string  `json:"state"`
+		Reason  *string `json:"reason"`
+		EntryId *string `json:"entryId"`
+	}
+	if r := file(w.g1, w.bMem, "GTB/TRF/7788"); r.status != http.StatusNotFound {
+		t.Fatalf("FILED — a guarantor reporting a payment for the borrower: %d %s; want 404", r.status, r.body)
+	}
+	r := file(w.borrower, w.bMem, "GTB/TRF/7788")
+	json.Unmarshal(r.body, &rep)
+	if r.status != http.StatusCreated || rep.State != "pending" {
+		t.Fatalf("NOT FILED — the borrower's report of ₦5,000 paid into the society's bank: %d %s; want 201 pending", r.status, r.body)
+	}
+	id := rep.Id
+
+	if r := w.api.call(t, http.MethodGet, w.g1, "/payment-reports/"+id+"/receipt", nil); r.status != http.StatusNotFound {
+		t.Fatalf("SHOWN — the borrower's receipt to another member: %d %s; want 404", r.status, r.body)
+	}
+	var rc struct {
+		DataBase64 string `json:"dataBase64"`
+	}
+	r = w.api.call(t, http.MethodGet, w.s1, "/payment-reports/"+id+"/receipt", nil)
+	json.Unmarshal(r.body, &rc)
+	if r.status != http.StatusOK || rc.DataBase64 != photo {
+		t.Fatalf("NOT SHOWN — the receipt to the treasurer deciding it: %d; want 200 with the photo as sent", r.status)
+	}
+	if r := w.api.call(t, http.MethodGet, w.g1, "/societies/"+w.c.s.id+"/payment-reports", nil); r.status != http.StatusNotFound {
+		t.Fatalf("LISTED — the society's reports to a member with no post: %d %s; want 404", r.status, r.body)
+	}
+	var list struct {
+		Reports []struct {
+			Id string `json:"id"`
+		} `json:"reports"`
+	}
+	r = w.api.call(t, http.MethodGet, w.s1, "/societies/"+w.c.s.id+"/payment-reports?state=pending", nil)
+	json.Unmarshal(r.body, &list)
+	if r.status != http.StatusOK || len(list.Reports) != 1 || list.Reports[0].Id != id {
+		t.Fatalf("NOT LISTED — the pending report to the treasurer: %d %s; want it alone", r.status, r.body)
+	}
+
+	decide := func(user, path string, body map[string]any) resp {
+		body["pinProofId"] = stepUp(t, user, "contribution_record")
+		return w.api.call(t, http.MethodPost, user, "/payment-reports/"+path, body)
+	}
+	if r := decide(w.s2, id+"/confirmation", map[string]any{}); r.status != http.StatusForbidden || codeOf(r) != "not_permitted" {
+		t.Fatalf("CONFIRMED — by the chairman, who has no recording duty: %d %s; want 403 not_permitted", r.status, r.body)
+	}
+	before := ow.savingsOf(t)
+	r = decide(w.s1, id+"/confirmation", map[string]any{})
+	json.Unmarshal(r.body, &rep)
+	if r.status != http.StatusCreated || rep.State != "confirmed" || rep.EntryId == nil || ow.savingsOf(t) != before+500000 {
+		t.Fatalf("NOT CONFIRMED — the treasurer's confirmation: %d %s, savings %d from %d; want 201 confirmed, ₦5,000 more savings",
+			r.status, r.body, ow.savingsOf(t), before)
+	}
+	if r := decide(w.s1, id+"/confirmation", map[string]any{}); r.status != http.StatusUnprocessableEntity || codeOf(r) != "payment_report_once" {
+		t.Fatalf("DECIDED TWICE — the same report confirmed again: %d %s; want 422 payment_report_once", r.status, r.body)
+	}
+
+	r = file(w.borrower, w.bMem, "GTB/TRF/9911")
+	json.Unmarshal(r.body, &rep)
+	r = decide(w.s1, rep.Id+"/rejection", map[string]any{"reason": "No such credit on the statement"})
+	json.Unmarshal(r.body, &rep)
+	if r.status != http.StatusCreated || rep.State != "rejected" || rep.Reason == nil || *rep.Reason != "No such credit on the statement" {
+		t.Fatalf("NOT REJECTED — the treasurer's rejection, saying why: %d %s; want 201 rejected with the reason", r.status, r.body)
+	}
+	r = w.api.call(t, http.MethodGet, w.borrower, "/members/"+w.bMem+"/payment-reports", nil)
+	json.Unmarshal(r.body, &list)
+	if r.status != http.StatusOK || len(list.Reports) != 2 {
+		t.Fatalf("NOT LISTED — the borrower's own two reports: %d %s; want both", r.status, r.body)
 	}
 }
