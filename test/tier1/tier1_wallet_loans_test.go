@@ -41,3 +41,21 @@ func TestWalletWorker33_AMembersWalletHoldIsPaidFromThePool(t *testing.T) {
 		t.Fatalf("NOT FROM THE WALLET — it holds %d after the payout; want %d", got, want)
 	}
 }
+
+// 0072: a society on its own bank has nothing at VFD; its loans' instalments
+// are still taken from savings on the tick, as any society's.
+func TestWalletWorker35_AnOwnBankSocietysInstalmentsAreTakenToo(t *testing.T) {
+	w := newOwnLoanWorld(t, true)
+	loan := w.recorded(t)
+	w.floor(t, 0)
+	var due int
+	fixture(t, db.QueryRow(bg(), `SELECT count(*) FROM loan_instalments WHERE loan_id = $1 AND due_on <= (auth_now() AT TIME ZONE 'Africa/Lagos')::date`, loan).Scan(&due), "the instalments due")
+	if due == 0 {
+		t.Fatalf("FIXTURE: no instalment is due yet: the test would prove nothing")
+	}
+	vfd := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(vfd.Close)
+	if r := tick(t, walletWorkerFor(t, w.c.s.id, vfd.URL)); r.Collected != due || len(collectionsOf(t, loan)) != due {
+		t.Fatalf("NOT TAKEN — a society on its own bank: the tick collected %d (recorded %d); want the %d instalments due", r.Collected, len(collectionsOf(t, loan)), due)
+	}
+}
