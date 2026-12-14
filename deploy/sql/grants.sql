@@ -715,5 +715,18 @@ BEGIN
   END IF;
 END $$;
 
+-- 0076: a society on its own bank uploads its bank statement and matches its
+-- lines to its books. Read by the app; written only through the functions.
+DO $$
+BEGIN
+  IF to_regclass('public.bank_statements') IS NOT NULL THEN
+    GRANT SELECT ON bank_statements, bank_statement_lines, bank_statement_matches TO argon_app;
+    GRANT EXECUTE ON FUNCTION bank_statement_file(uuid, uuid, text, text, date, date, jsonb) TO argon_app;
+    GRANT EXECUTE ON FUNCTION bank_statement_match(uuid, text, uuid, uuid) TO argon_app;
+    GRANT EXECUTE ON FUNCTION bank_statement_unmatch(uuid, text, uuid) TO argon_app;
+    GRANT EXECUTE ON FUNCTION bank_statement_lines_of(uuid) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

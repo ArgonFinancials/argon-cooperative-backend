@@ -148,3 +148,62 @@ func TestApiBorrow07_AMembersPaymentReportIsConfirmedByAnExecutive(t *testing.T)
 		t.Fatalf("NOT LISTED — the borrower's own two reports: %d %s; want both", r.status, r.body)
 	}
 }
+
+// 0076: the treasurer uploads the society's bank statement; each line reads
+// with what explains it; a line is matched to its entry, or refused by name;
+// a match undone. The chairman reads it but keeps no books; a member with no
+// post finds nothing.
+func TestApiBorrow08_AnExecutiveUploadsTheBankStatementAndMatchesIt(t *testing.T) {
+	w := newBorrowAPI(t)
+	fixture(t, ownBank(w.c.s.id), "the society on its own bank")
+	ow := &ownLoanWorld{w.flatWorld}
+	e := ow.inBooks(t, 500000, -2, "FBN/TRF/1001")
+	body := map[string]any{"fileName": "firstbank-dec.csv", "periodFrom": lagosDay(-30), "periodTo": lagosDay(0), "lines": []map[string]any{
+		{"valueDate": lagosDay(-2), "description": "TRF FROM ADA OBI", "reference": "FBN/TRF/1001", "direction": "in", "amountKobo": "500000"},
+		{"valueDate": lagosDay(-1), "description": "SMS ALERT CHARGES", "direction": "out", "amountKobo": "20000"}}}
+	base := "/societies/" + w.c.s.id + "/bank-statements"
+	if r := w.api.call(t, http.MethodPost, w.s2, base, body); r.status != http.StatusForbidden || codeOf(r) != "not_permitted" {
+		t.Fatalf("UPLOADED — by the chairman, who keeps no books: %d %s; want 403 not_permitted", r.status, r.body)
+	}
+	type line struct {
+		Id               string  `json:"id"`
+		Direction        string  `json:"direction"`
+		AmountKobo       string  `json:"amountKobo"`
+		MatchedEntryId   *string `json:"matchedEntryId"`
+		SuggestedEntryId *string `json:"suggestedEntryId"`
+	}
+	var st struct {
+		Id           string `json:"id"`
+		OutKobo      string `json:"outKobo"`
+		MatchedCount int    `json:"matchedCount"`
+		Lines        []line `json:"lines"`
+	}
+	r := w.api.call(t, http.MethodPost, w.s1, base, body)
+	json.Unmarshal(r.body, &st)
+	if r.status != http.StatusCreated || len(st.Lines) != 2 || bsShow(st.Lines[0].SuggestedEntryId) != e ||
+		st.Lines[1].Direction != "out" || st.Lines[1].AmountKobo != "20000" || st.OutKobo != "20000" {
+		t.Fatalf("NOT AS GIVEN — the treasurer's upload: %d %s; want 201, line 1 suggesting %s, line 2 ₦200 out", r.status, r.body, e)
+	}
+	if r := w.api.call(t, http.MethodGet, w.g1, "/bank-statements/"+st.Id, nil); r.status != http.StatusNotFound {
+		t.Fatalf("SHOWN — the society's statement to a member with no post: %d %s; want 404", r.status, r.body)
+	}
+	if r := w.api.call(t, http.MethodGet, w.s2, "/bank-statements/"+st.Id, nil); r.status != http.StatusOK {
+		t.Fatalf("NOT SHOWN — the statement to the chairman: %d %s; want 200", r.status, r.body)
+	}
+	lines := "/bank-statement-lines/"
+	if r := w.api.call(t, http.MethodPost, w.s1, lines+st.Lines[1].Id+"/match", map[string]any{"entryId": e}); r.status != http.StatusUnprocessableEntity || codeOf(r) != "bank_match_same_money" {
+		t.Fatalf("NOT NAMED — ₦200 out matched to ₦5,000 in: %d %s; want 422 bank_match_same_money", r.status, r.body)
+	}
+	var l line
+	r = w.api.call(t, http.MethodPost, w.s1, lines+st.Lines[0].Id+"/match", map[string]any{"entryId": e})
+	json.Unmarshal(r.body, &l)
+	if r.status != http.StatusCreated || bsShow(l.MatchedEntryId) != e {
+		t.Fatalf("NOT MATCHED — line 1 to its entry: %d %s; want 201 matched to %s", r.status, r.body, e)
+	}
+	r = w.api.call(t, http.MethodPost, w.s1, lines+st.Lines[0].Id+"/unmatch", nil)
+	l = line{}
+	json.Unmarshal(r.body, &l)
+	if r.status != http.StatusOK || l.MatchedEntryId != nil || bsShow(l.SuggestedEntryId) != e {
+		t.Fatalf("NOT UNDONE — line 1's match: %d %s; want 200, unmatched, suggesting %s again", r.status, r.body, e)
+	}
+}

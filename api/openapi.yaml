@@ -1975,6 +1975,88 @@ components:
         reason: { type: string, minLength: 1, maxLength: 500, description: "Why, so the member can put it right." }
         pinProofId: { type: string, format: uuid, description: "A proof for contribution_record, minted by the decider." }
 
+    BankStatementNew:
+      type: object
+      required: [fileName, periodFrom, periodTo, lines]
+      description: |
+        A society's bank statement for a period (0076), its lines as the bank
+        gave them. The frontend reads the bank's CSV or Excel file and sends
+        the lines; nothing moves when it is uploaded.
+      properties:
+        fileName: { type: string, minLength: 1, maxLength: 200 }
+        periodFrom: { type: string, format: date }
+        periodTo: { type: string, format: date }
+        lines:
+          type: array
+          minItems: 1
+          maxItems: 3000
+          items: { $ref: '#/components/schemas/BankStatementLineNew' }
+
+    BankStatementLineNew:
+      type: object
+      required: [valueDate, description, direction, amountKobo]
+      properties:
+        valueDate: { type: string, format: date }
+        description: { type: string, maxLength: 300 }
+        reference: { type: string, maxLength: 100 }
+        direction: { type: string, enum: [in, out], description: "in: money into the society's bank (a credit); out: money out of it." }
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+
+    BankStatementLine:
+      type: object
+      required: [id, lineNo, valueDate, description, direction, amountKobo]
+      description: |
+        A line and what explains it. matchedEntryId: the entry it is matched
+        to. Unmatched, suggestedEntryId is an entry in the books moving that
+        sum (its bank reference first, then the nearest day, within three
+        days) and suggestedReportId a member's undecided report of that sum
+        (0075) to confirm. Neither: money the books do not hold yet.
+      properties:
+        id: { type: string, format: uuid }
+        lineNo: { type: integer }
+        valueDate: { type: string, format: date }
+        description: { type: string }
+        reference: { type: string }
+        direction: { type: string, enum: [in, out] }
+        amountKobo: { $ref: '#/components/schemas/Magnitude' }
+        matchedEntryId: { type: string, format: uuid }
+        suggestedEntryId: { type: string, format: uuid }
+        suggestedReportId: { type: string, format: uuid }
+
+    BankStatement:
+      type: object
+      required: [id, societyId, fileName, periodFrom, periodTo, uploadedAt, lineCount, matchedCount, inKobo, outKobo]
+      properties:
+        id: { type: string, format: uuid }
+        societyId: { type: string, format: uuid }
+        fileName: { type: string }
+        periodFrom: { type: string, format: date }
+        periodTo: { type: string, format: date }
+        uploadedAt: { type: string, format: date-time }
+        lineCount: { type: integer }
+        matchedCount: { type: integer }
+        inKobo: { $ref: '#/components/schemas/Magnitude' }
+        outKobo: { $ref: '#/components/schemas/Magnitude' }
+        lines:
+          type: array
+          description: In the bank's order. Present when one statement is read; absent in a list.
+          items: { $ref: '#/components/schemas/BankStatementLine' }
+
+    BankStatementList:
+      type: object
+      required: [statements]
+      properties:
+        statements:
+          type: array
+          description: Newest first, at most 100.
+          items: { $ref: '#/components/schemas/BankStatement' }
+
+    MatchBankLine:
+      type: object
+      required: [entryId]
+      properties:
+        entryId: { type: string, format: uuid }
+
     RecordProjectPayout:
       type: object
       required: [reference, valueDate, pinProofId]
@@ -5152,6 +5234,132 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "The database's refusal, its name as the code: payment_report_not_reporters, payment_report_once, payment_report_says_why."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /societies/{societyId}/bank-statements:
+    post:
+      operationId: uploadBankStatement
+      x-argon-built: true
+      summary: The treasurer or secretary uploads the society's bank statement (own bank only)
+      description: |
+        0076. Kept as the bank gave it, for its lines to be matched to the
+        books. Nothing moves.
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BankStatementNew' } } }
+      responses:
+        '201':
+          description: Uploaded; the statement with its lines.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BankStatement' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted: an officer without the recording duty."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: bank_statement_own_bank, bank_statement_period, bank_statement_lines, bank_statement_line (the message names the line), bank_statement_file_name."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    get:
+      operationId: listBankStatements
+      x-argon-built: true
+      summary: The society's uploaded bank statements, for its officers
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BankStatementList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such society, or one the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /bank-statements/{statementId}:
+    get:
+      operationId: getBankStatement
+      x-argon-built: true
+      summary: A bank statement, each line with its match or what might explain it
+      security: [{ session: [] }]
+      parameters:
+        - { name: statementId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BankStatement' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such statement, or one in a society the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /bank-statement-lines/{lineId}/match:
+    post:
+      operationId: matchBankLine
+      x-argon-built: true
+      summary: The treasurer or secretary matches a statement line to the entry that records it
+      security: [{ session: [] }]
+      parameters:
+        - { name: lineId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/MatchBankLine' } } }
+      responses:
+        '201':
+          description: Matched; the line now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BankStatementLine' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted: an officer without the recording duty."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such line, or one in a society the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "The database's refusal, its name as the code: bank_match_same_money, bank_match_line_once, bank_match_entry_once."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /bank-statement-lines/{lineId}/unmatch:
+    post:
+      operationId: unmatchBankLine
+      x-argon-built: true
+      summary: The treasurer or secretary undoes a line's match; the undone match stays on the record
+      security: [{ session: [] }]
+      parameters:
+        - { name: lineId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Undone; the line now.
+          content: { application/json: { schema: { $ref: '#/components/schemas/BankStatementLine' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted: an officer without the recording duty."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: No such line, or one in a society the caller is no officer of.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "bank_match_none: the line is not matched."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
 
   /members/{memberId}/wallet:
