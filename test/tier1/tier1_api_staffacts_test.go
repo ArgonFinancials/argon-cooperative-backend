@@ -276,3 +276,52 @@ func TestApiStaffActs06_OfficersSeeWhatStaffDidNobodyElse(t *testing.T) {
 		t.Fatalf("SEEN BY STAFF — the officers' list answered staff who are not officers: %d %s; want 404", r.status, r.body)
 	}
 }
+
+// 0071: staff put a society on its own bank; everyone who reads the society
+// is told, and its members pay into its own account.
+func TestApiStaffActs07_StaffPutASocietyOnItsOwnBankAndEveryoneIsTold(t *testing.T) {
+	w := newStaffAPI(t)
+	w.assigned(t)
+	plan := func(p string) resp {
+		body := map[string]any{"plan": p, "reason": inAppWhy, "pinProofId": stepUp(t, w.staffer, "society_setting")}
+		if p == "own_bank" {
+			body["bankName"], body["accountNumber"], body["accountName"] = "First Bank", "3012345678", "TEST COOPERATIVE"
+		}
+		return w.call(t, http.MethodPost, w.staffer, "/staff/societies/"+w.s.id+"/plan", body)
+	}
+	if r := plan("own_bank"); r.status != http.StatusOK || gjson(r, "subject") != "plan = own_bank" {
+		t.Fatalf("NOT SET — the society put on its own bank by assigned staff: %d %s", r.status, r.body)
+	}
+	if r := w.call(t, http.MethodGet, w.staffer, "/staff/societies", nil); !strings.Contains(string(r.body), `"plan":"own_bank"`) || !strings.Contains(string(r.body), "3012345678") {
+		t.Fatalf("UNTOLD — staff's list of societies: %d %s; want the plan and the society's own account", r.status, r.body)
+	}
+	// The field itself: the rules' history also names the account, as logged.
+	var rules struct {
+		Plan    string `json:"plan"`
+		OwnBank *struct {
+			AccountNumber string `json:"accountNumber"`
+		} `json:"ownBank"`
+	}
+	r := w.call(t, http.MethodGet, w.officer, "/societies/"+w.s.id+"/settings", nil)
+	if err := jsonInto(r, &rules); err != nil || rules.Plan != "own_bank" || rules.OwnBank == nil || rules.OwnBank.AccountNumber != "3012345678" {
+		t.Fatalf("UNTOLD — the officers' rules: %d %s; want plan own_bank and ownBank naming the society's own account", r.status, r.body)
+	}
+	if r := w.call(t, http.MethodGet, w.officer, "/me", nil); !strings.Contains(string(r.body), `"societyPlan":"own_bank"`) {
+		t.Fatalf("UNTOLD — the officer's own memberships: %d %s; want societyPlan own_bank, so the app hides the wallet", r.status, r.body)
+	}
+	var mem string
+	fixture(t, db.QueryRow(bg(), `SELECT id::text FROM members WHERE user_id = $1`, w.officer).Scan(&mem), "the officer's member record")
+	if r := w.call(t, http.MethodGet, w.officer, "/members/"+mem+"/contribution-account", nil); r.status != http.StatusOK ||
+		gjson(r, "accountNumber") != "3012345678" || gjson(r, "bankName") != "First Bank" || gjson(r, "plan") != "own_bank" {
+		t.Fatalf("WRONG ACCOUNT — where a member of an own-bank society pays in: %d %s; want its own account at First Bank", r.status, r.body)
+	}
+	// A society with a VFD account stays on the wallet: the database's words.
+	if r := plan("wallet"); r.status != http.StatusOK {
+		t.Fatalf("FIXTURE: back to the wallet: %d %s", r.status, r.body)
+	}
+	_, err := recordSocietyAccount(w.s.id, vfdNumber(), opName, opHost, socAcctReason)
+	fixture(t, err, "the society's VFD account")
+	if r := plan("own_bank"); r.status != http.StatusUnprocessableEntity || codeOf(r) != "society_plan_has_wallet" {
+		t.Fatalf("WRONG ANSWER — a society with a VFD account put on its own bank: %d %s; want 422 society_plan_has_wallet", r.status, r.body)
+	}
+}

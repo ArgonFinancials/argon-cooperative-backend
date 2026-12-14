@@ -31,19 +31,20 @@ func (s *server) GetMe(ctx context.Context, _ GetMeRequestObject) (GetMeResponse
 		c := s.csrfFor(tok)
 		m.CsrfToken = &c
 	}
-	rows, err := s.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, m.id::text, m.member_number, m.argon_id, m.status::text
+	rows, err := s.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, s.plan, m.id::text, m.member_number, m.argon_id, m.status::text
 		FROM members m JOIN societies s ON s.id = m.society_id WHERE m.user_id = $1 ORDER BY s.code, m.id`, caller)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var ms Membership
-		var soc, member string
-		if err := rows.Scan(&soc, &ms.SocietyCode, &ms.SocietyName, &member, &ms.MemberNumber, &ms.ArgonId, &ms.MemberStatus); err != nil {
+		var soc, member, plan string
+		if err := rows.Scan(&soc, &ms.SocietyCode, &ms.SocietyName, &plan, &member, &ms.MemberNumber, &ms.ArgonId, &ms.MemberStatus); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		ms.SocietyId, ms.MemberId, ms.Posts = uuidOf(soc), uuidOf(member), []HeldPost{}
+		ms.SocietyPlan = SocietyPlan(plan)
 		m.Memberships = append(m.Memberships, ms)
 	}
 	rows.Close()

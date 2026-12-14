@@ -1038,11 +1038,33 @@ components:
     ContributionAccount:
       type: object
       additionalProperties: false
-      required: [accountNumber, bankName]
+      required: [accountNumber, bankName, plan]
+      description: |
+        Where the member pays in. On the wallet plan, the society's VFD account;
+        on its own bank (0071), the society's own account at its own bank:
+        a payment there reaches the records when an executive records it.
       properties:
-        accountNumber: { type: string, pattern: '^[0-9]{10}$', description: "VFD's ten digits." }
-        accountName: { type: string, nullable: true, description: "As VFD's name enquiry reported it, when recorded." }
-        bankName: { type: string, description: "Always \"VFD Microfinance Bank\"." }
+        accountNumber: { type: string, pattern: '^[0-9]{10}$', description: "Ten digits." }
+        accountName: { type: string, nullable: true, description: "As VFD's name enquiry reported it, or as staff recorded the society's own account." }
+        bankName: { type: string, description: "\"VFD Microfinance Bank\" on the wallet; the society's own bank otherwise." }
+        plan: { $ref: '#/components/schemas/SocietyPlan' }
+    SocietyPlan:
+      type: string
+      enum: [wallet, own_bank]
+      description: |
+        0071: a society is on Argon's wallet (VFD accounts, money in Argon's
+        pool) or on its own bank (no VFD account at all; executives record what
+        moves through the society's own bank). Staff choose it at onboarding.
+        An own-bank society has no wallet, claims, pay-in through Argon or VFD
+        accounts: hide those screens.
+    OwnBankAccount:
+      type: object
+      additionalProperties: false
+      required: [bankName, accountNumber, accountName]
+      properties:
+        bankName: { type: string }
+        accountNumber: { type: string, pattern: '^[0-9]{10}$' }
+        accountName: { type: string }
     ClaimContribution:
       type: object
       additionalProperties: false
@@ -1768,7 +1790,7 @@ components:
       type: object
       required: [societyId, signaturesRequired, withdrawalSignaturesRequired, writeOffSignaturesRequired, withdrawalRequestDays,
                  accountFloorKobo, guardThresholdKobo, argonIdPrefix, monthlyTargetKobo, changes, proposals,
-                 withdrawalCapRequestKobo, withdrawalCapMonthKobo, loanMinMembershipMonths]
+                 withdrawalCapRequestKobo, withdrawalCapMonthKobo, loanMinMembershipMonths, plan]
       description: |
         The society's rules as the database holds them, for its officers. Set by
         Argon staff or the operator on the society's resolution (0014, 0051), or
@@ -1776,6 +1798,8 @@ components:
         (0068, proposals); every change is in changes, newest first.
       properties:
         societyId: { type: string, format: uuid }
+        plan: { $ref: '#/components/schemas/SocietyPlan' }
+        ownBank: { $ref: '#/components/schemas/OwnBankAccount' }
         signaturesRequired: { type: integer, description: "The general signature count (0001)." }
         withdrawalSignaturesRequired: { type: integer, nullable: true, description: "Signatures a withdrawal needs (0011); null until set: no withdrawal can be approved." }
         writeOffSignaturesRequired: { type: integer, nullable: true, description: "Signatures a loan write-off needs (0009); null until set." }
@@ -2864,11 +2888,12 @@ components:
 
     Membership:
       type: object
-      required: [societyId, societyCode, societyName, memberId, memberNumber, memberStatus, posts]
+      required: [societyId, societyCode, societyName, societyPlan, memberId, memberNumber, memberStatus, posts]
       properties:
         societyId: { type: string, format: uuid }
         societyCode: { type: string }
         societyName: { type: string }
+        societyPlan: { $ref: '#/components/schemas/SocietyPlan' }
         memberId: { type: string, format: uuid }
         memberNumber: { type: string }
         argonId: { type: string, description: "Their Argon ID in this society (0052), e.g. AGTAF-0001." }
@@ -2946,11 +2971,13 @@ components:
     StaffSociety:
       type: object
       additionalProperties: false
-      required: [societyId, code, registeredName]
+      required: [societyId, code, registeredName, plan]
       properties:
         societyId: { type: string, format: uuid }
         code: { type: string }
         registeredName: { type: string }
+        plan: { $ref: '#/components/schemas/SocietyPlan' }
+        ownBank: { $ref: '#/components/schemas/OwnBankAccount' }
         idPrefix: { type: string, description: "The society's Argon ID prefix (0052), e.g. AGTAF." }
         assignedAt: { type: string, format: date-time, description: "When this staff member was assigned it; absent for a super admin's society they read without an assignment." }
     StaffSocietyList:
@@ -3186,6 +3213,17 @@ components:
         value: { type: string, pattern: '^[0-9]+$', description: "A count for the quorums; kobo for account_floor and guard_threshold." }
         resolutionRef: { type: string, minLength: 1, maxLength: 200 }
         resolutionDate: { type: string, format: date }
+        reason: { type: string, minLength: 11, maxLength: 500 }
+        pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for society_setting." }
+    SetSocietyPlan:
+      type: object
+      additionalProperties: false
+      required: [plan, reason, pinProofId]
+      properties:
+        plan: { $ref: '#/components/schemas/SocietyPlan' }
+        bankName: { type: string, maxLength: 200, description: "own_bank only: the society's bank." }
+        accountNumber: { type: string, description: "own_bank only: its ten-digit account number." }
+        accountName: { type: string, maxLength: 200, description: "own_bank only: the account's name, as the bank holds it." }
         reason: { type: string, minLength: 11, maxLength: 500 }
         pinProofId: { type: string, format: uuid, description: "The staff member's own proof, minted for society_setting." }
     StaffAct:
@@ -3437,6 +3475,33 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/SetSocietySetting' }
+      responses:
+        '200': { description: "Set; the act as officers see it.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAct' } } } }
+        '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '403': { description: "step_up_required.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '404': { description: "No such society, or not one this staff account may act on.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        '422': { description: "The database's refusal, its code and its words.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+
+  /staff/societies/{societyId}/plan:
+    post:
+      operationId: setSocietyPlan
+      x-argon-built: true
+      summary: Staff put a society on the wallet or on its own bank (0071)
+      description: |
+        Staff who may act on the society, on their own PIN (act
+        society_setting). On its own bank, the society names the bank, the
+        ten-digit account number and its name. A society with a VFD account,
+        or a member's request for one, stays on the wallet
+        (422 society_plan_has_wallet).
+      security: [{ session: [] }]
+      parameters:
+        - { name: societyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetSocietyPlan' }
       responses:
         '200': { description: "Set; the act as officers see it.", content: { application/json: { schema: { $ref: '#/components/schemas/StaffAct' } } } }
         '400': { description: "Malformed.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }

@@ -83,7 +83,7 @@ func (s *server) ListStaffSocieties(ctx context.Context, _ ListStaffSocietiesReq
 	if !staff {
 		return ListStaffSocieties404JSONResponse(notStaff), nil
 	}
-	rows, err := s.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name, so.id_prefix,
+	rows, err := s.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name, so.id_prefix, so.plan, so.own_bank_name, so.own_bank_account_number, so.own_bank_account_name,
 			(SELECT a.assigned_at FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)
 		  FROM societies so
 		 WHERE $2 OR EXISTS (SELECT 1 FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)
@@ -95,10 +95,12 @@ func (s *server) ListStaffSocieties(ctx context.Context, _ ListStaffSocietiesReq
 	out := StaffSocietyList{Items: []StaffSociety{}}
 	for rows.Next() {
 		var x StaffSociety
-		var id string
-		if err := rows.Scan(&id, &x.Code, &x.RegisteredName, &x.IdPrefix, &x.AssignedAt); err != nil {
+		var id, plan string
+		var bank, number, name *string
+		if err := rows.Scan(&id, &x.Code, &x.RegisteredName, &x.IdPrefix, &plan, &bank, &number, &name, &x.AssignedAt); err != nil {
 			return nil, err
 		}
+		x.Plan, x.OwnBank = SocietyPlan(plan), ownBankOf(bank, number, name)
 		x.SocietyId = uuidOf(id)
 		out.Items = append(out.Items, x)
 	}

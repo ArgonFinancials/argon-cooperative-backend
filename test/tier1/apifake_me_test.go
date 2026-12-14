@@ -56,16 +56,16 @@ func (f *fakeAPI) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetM
 	if f.brk == "me_first_society_only" {
 		limit = " LIMIT 1"
 	}
-	rows, err := f.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, m.id::text, m.member_number, m.status::text
+	rows, err := f.db.Query(ctx, `SELECT s.id::text, s.code, s.registered_name, s.plan, m.id::text, m.member_number, m.status::text
 		FROM members m JOIN societies s ON s.id = m.society_id WHERE `+whose+` ORDER BY `+order+`, m.id`+limit, caller)
 	if err != nil {
 		return nil, err
 	}
-	type rec struct{ soc, code, name, member, number, status string }
+	type rec struct{ soc, code, name, plan, member, number, status string }
 	var recs []rec
 	for rows.Next() {
 		var r rec
-		if err := rows.Scan(&r.soc, &r.code, &r.name, &r.member, &r.number, &r.status); err != nil {
+		if err := rows.Scan(&r.soc, &r.code, &r.name, &r.plan, &r.member, &r.number, &r.status); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -81,7 +81,10 @@ func (f *fakeAPI) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetM
 	}
 	for _, r := range recs {
 		ms := api.Membership{SocietyId: uuidOf(r.soc), SocietyCode: r.code, SocietyName: r.name, MemberId: uuidOf(r.member),
-			MemberNumber: r.number, MemberStatus: r.status, Posts: []api.HeldPost{}}
+			MemberNumber: r.number, MemberStatus: r.status, Posts: []api.HeldPost{}, SocietyPlan: api.SocietyPlan(r.plan)}
+		if f.brk == "me_plan_wallet" {
+			ms.SocietyPlan = api.Wallet
+		}
 		if f.brk == "me_status_fixed" {
 			ms.MemberStatus = "active"
 		}

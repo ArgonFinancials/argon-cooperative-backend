@@ -677,5 +677,13 @@ BEGIN
   END IF;
 END $$;
 
+-- 0071: TWO PLANS. Staff put a society on the wallet or on its own bank.
+DO $$
+BEGIN
+  IF to_regprocedure('staff_set_society_plan(uuid, uuid, uuid, text, text, text, text, text)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION staff_set_society_plan(uuid, uuid, uuid, text, text, text, text, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

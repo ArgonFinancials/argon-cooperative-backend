@@ -47,6 +47,17 @@ func (f *fakeAPI) GetContributionAccount(ctx context.Context, req api.GetContrib
 		return api.GetContributionAccount404JSONResponse{Code: "not_found", Message: "no such member"}, nil
 	}
 	var a api.ContributionAccount
+	var plan string
+	var bank, number, name *string
+	if err := f.db.QueryRow(ctx, `SELECT plan, own_bank_name, own_bank_account_number, own_bank_account_name FROM societies WHERE id = $1`, society).
+		Scan(&plan, &bank, &number, &name); err != nil {
+		return nil, err
+	}
+	a.Plan = api.SocietyPlan(plan)
+	if a.Plan == api.OwnBank && f.brk != "own_bank_shows_vfd" && bank != nil && number != nil && name != nil {
+		a.AccountNumber, a.AccountName, a.BankName = *number, name, *bank
+		return api.GetContributionAccount200JSONResponse(a), nil
+	}
 	err := f.db.QueryRow(ctx, `SELECT account_number, account_name FROM vfd_accounts WHERE society_id = $1 AND member_id IS NULL`, society).Scan(&a.AccountNumber, &a.AccountName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if f.brk == "account_missing_500" {

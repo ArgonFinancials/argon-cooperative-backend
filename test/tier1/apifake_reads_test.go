@@ -82,8 +82,16 @@ func (f *fakeAPI) refRules(ctx context.Context, society string) (api.SocietyRule
 	}
 	out.GuardThresholdKobo = api.Magnitude(strconv.FormatInt(guard, 10))
 	var capReq, capMonth *int64
-	if err := f.db.QueryRow(ctx, `SELECT withdrawal_cap_request_kobo, withdrawal_cap_month_kobo, loan_min_membership_months FROM societies WHERE id = $1`, society).Scan(&capReq, &capMonth, &out.LoanMinMembershipMonths); err != nil {
+	var plan string
+	var bank, number, name *string
+	if err := f.db.QueryRow(ctx, `SELECT withdrawal_cap_request_kobo, withdrawal_cap_month_kobo, loan_min_membership_months,
+		plan, own_bank_name, own_bank_account_number, own_bank_account_name FROM societies WHERE id = $1`, society).
+		Scan(&capReq, &capMonth, &out.LoanMinMembershipMonths, &plan, &bank, &number, &name); err != nil {
 		return out, err
+	}
+	out.Plan = api.SocietyPlan(plan)
+	if bank != nil && number != nil && name != nil && f.brk != "rules_bank_hidden" {
+		out.OwnBank = &api.OwnBankAccount{BankName: *bank, AccountNumber: *number, AccountName: *name}
 	}
 	if f.brk == "membership_hidden" {
 		out.LoanMinMembershipMonths = 0

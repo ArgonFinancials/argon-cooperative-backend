@@ -294,8 +294,13 @@ var (
 
 func accountInsert(code, name, kind, role string) string {
 	roleOnce.Do(func() {
-		db.QueryRow(bg(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = 'role')`).Scan(&hasRoles)
+		// Asked once for the whole run: a failed ask must not pass for "no
+		// role column" (2026-12-14: after the machine slept, every society's
+		// accounts were written without their role).
+		if err := db.QueryRow(bg(), `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'accounts' AND column_name = 'role')`).Scan(&hasRoles); err != nil {
+			panic("accounts: cannot tell whether accounts.role exists: " + err.Error())
+		}
 	})
 	if hasRoles {
 		return fmt.Sprintf(`INSERT INTO accounts (society_id, code, name, kind, role) VALUES ($1, '%s', '%s', '%s', '%s') RETURNING id`, code, name, kind, role)

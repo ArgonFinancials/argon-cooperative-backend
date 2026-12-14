@@ -68,7 +68,7 @@ func (f *fakeAPI) ListStaffSocieties(ctx context.Context, _ api.ListStaffSocieti
 	if f.brk == "staff_societies_all" {
 		super = true
 	}
-	rows, err := f.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name,
+	rows, err := f.db.Query(ctx, `SELECT so.id::text, so.code, so.registered_name, so.plan, so.own_bank_name, so.own_bank_account_number, so.own_bank_account_name,
 			(SELECT a.assigned_at FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)
 		  FROM societies so WHERE $2 OR EXISTS (SELECT 1 FROM staff_assignments a WHERE a.staff_user = $1 AND a.society_id = so.id AND a.ended_at IS NULL)`,
 		ctx.Value(ctxUser{}).(string), super)
@@ -79,8 +79,16 @@ func (f *fakeAPI) ListStaffSocieties(ctx context.Context, _ api.ListStaffSocieti
 	out := api.StaffSocietyList{Items: []api.StaffSociety{}}
 	for rows.Next() {
 		var x api.StaffSociety
-		var id string
-		rows.Scan(&id, &x.Code, &x.RegisteredName, &x.AssignedAt)
+		var id, plan string
+		var bank, number, name *string
+		rows.Scan(&id, &x.Code, &x.RegisteredName, &plan, &bank, &number, &name, &x.AssignedAt)
+		x.Plan = api.SocietyPlan(plan)
+		if bank != nil && number != nil && name != nil {
+			x.OwnBank = &api.OwnBankAccount{BankName: *bank, AccountNumber: *number, AccountName: *name}
+		}
+		if f.brk == "staff_plan_hidden" {
+			x.Plan, x.OwnBank = api.Wallet, nil
+		}
 		x.SocietyId = uuidOf(id)
 		out.Items = append(out.Items, x)
 	}

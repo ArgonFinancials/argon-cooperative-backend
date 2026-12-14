@@ -271,3 +271,50 @@ func (f *fakeAPI) ListStaffActs(ctx context.Context, req api.ListStaffActsReques
 	}
 	return api.ListStaffActs200JSONResponse(out), rows.Err()
 }
+
+func (f *fakeAPI) SetSocietyPlan(ctx context.Context, req api.SetSocietyPlanRequestObject) (api.SetSocietyPlanResponseObject, error) {
+	none := api.SetSocietyPlan404JSONResponse{Code: "not_found", Message: "no such society"}
+	if staff, _ := f.staffOf(ctx); !staff {
+		return none, nil
+	}
+	b := req.Body
+	if b == nil || len(strings.TrimSpace(b.Reason)) < 11 {
+		return api.SetSocietyPlan400JSONResponse{Code: "bad_request", Message: "a reason"}, nil
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return strings.TrimSpace(*p)
+	}
+	society, me := req.SocietyId.String(), ctx.Value(ctxUser{}).(string)
+	var act api.StaffAct
+	err := pgx.BeginFunc(ctx, f.db, func(x pgx.Tx) error {
+		if _, err := x.Exec(ctx, `SELECT staff_set_society_plan($1, $2, $3, $4, nullif($5, ''), nullif($6, ''), nullif($7, ''), $8)`,
+			me, b.PinProofId.String(), society, string(b.Plan), str(b.BankName), str(b.AccountNumber), str(b.AccountName), b.Reason); err != nil {
+			return err
+		}
+		var id, user, kind string
+		err := x.QueryRow(ctx, `SELECT act_id::text, staff_user::text, full_name, act, subject, reason, at FROM society_staff_acts
+			WHERE society_id = $1 AND staff_user = $2 AND act = 'setting' ORDER BY at DESC LIMIT 1`, society, me).
+			Scan(&id, &user, &act.StaffName, &kind, &act.Subject, &act.Reason, &act.At)
+		act.ActId, act.StaffUserId, act.Act = uuidOf(id), uuidOf(user), api.StaffActAct(kind)
+		return err
+	})
+	if err != nil {
+		if f.brk == "plan_refusals_500" {
+			return nil, err
+		}
+		code, msg, ok := fakeRefusal(err)
+		switch {
+		case code == "act_needs_pin_proof":
+			return api.SetSocietyPlan403JSONResponse{Code: "step_up_required", Message: "society_setting"}, nil
+		case code == "staff_acts_assigned":
+			return none, nil
+		case ok:
+			return api.SetSocietyPlan422JSONResponse{Code: code, Message: msg}, nil
+		}
+		return nil, err
+	}
+	return api.SetSocietyPlan200JSONResponse(act), nil
+}
