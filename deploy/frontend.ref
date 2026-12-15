@@ -148,4 +148,13 @@
 # 7ee6ff4 (2026-12-11): rule changes on Rules & settings and Approvals
 # (0068), redesigned sign-in and claim screens, first-visit guides, the
 # Help & guide page. Spec identical to 2067fc7's. Gate 32/32.
-7ee6ff41c7ff82a0b58bd22ea5e8c0d973b1a409
+# b3b179c (2026-12-15): the 0069-0077 screens. Plans (staff set wallet or
+# own bank; own bank hides wallet, VFD, claim and pay-in screens and shows no
+# charges); own-bank recording of loan disbursement and repayment and project
+# payouts; payment reports with receipts (700 KB at most, shrunk on the
+# device) at /approver/payment-reports; bank statements parsed in the browser
+# (CSV, xlsx, column mapping) and matched at /approver/bank-statements; every
+# RuleSetting on Rules & settings (rate in basis points, multiple in percent,
+# checked against 0070). Vendored spec identical to 3767603's; LEDGER_CONTRACT
+# identical apart from line endings (read 2026-12-15). Its session's gate 32/32.
+b3b179cc3b80d04b9e1ffbd614ec88a4a9ea7ab3
