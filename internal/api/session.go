@@ -92,6 +92,14 @@ func (s *server) gate(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// 0078: a society's application has its own session, apart from every
+		// member's (applications.go); a member's session reaches nothing there.
+		if isApplicationPath(r.URL.Path) {
+			if r2, ok := s.applicationGate(w, r); ok {
+				next.ServeHTTP(w, r2)
+			}
+			return
+		}
 
 		// 3. The session, from the cookie or the Bearer header, checked as before.
 		tok, viaCookie := bearer, false

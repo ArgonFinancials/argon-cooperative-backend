@@ -741,5 +741,26 @@ BEGIN
   END IF;
 END $$;
 
+-- 0078: a society's application. The app reads it (the session's own
+-- application only: the API's filter) and changes it only through the
+-- functions. It never reads a code's or a session's digest: of a code, only
+-- whether it reaches an application, so a sign-in for nobody sends nothing.
+DO $$
+BEGIN
+  IF to_regclass('public.society_applications') IS NOT NULL THEN
+    GRANT SELECT ON society_applications, application_people, application_documents TO argon_app;
+    GRANT SELECT (id, purpose, application_id) ON application_codes TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_code_issue(text, text, text, text, text, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_start(uuid, text, text, text, text, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_sign_in(uuid, text, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_of_session(text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_end_session(text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_update(uuid, jsonb) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_set_people(uuid, jsonb) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_put_document(uuid, text, text, text, bytea) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_submit(uuid) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

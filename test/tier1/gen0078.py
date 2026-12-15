@@ -1,0 +1,64 @@
+# Run from the repo root:  python3 test/tier1/gen0078.py .
+# Generates test/tier1/0078_interface.sql (M0) and test/tier1/mutants_0078/*.sql
+# from migrations/0078_society_applications.up.sql. M0: every refusal a no-op
+# (auth_refuse -> m0_ignore). Each mutant undoes M0 and applies the real
+# migration with one rule broken.
+import os, sys
+REPO = sys.argv[1]
+src = open(os.path.join(REPO, "migrations/0078_society_applications.up.sql"), encoding="utf-8").read()
+body = src[src.index("BEGIN;"):]
+
+def rep(t, old, new, name):
+    if t.count(old) != 1:
+        sys.exit(f"{name}: {t.count(old)} matches for {old[:80]!r}")
+    return t.replace(old, new)
+
+R = {
+ "tries_off": [(" OR c.wrong_tries >= 5 THEN", " THEN")],
+ "expiry_off": [(" OR c.expires_at <= auth_now()", "")],
+ "used_off": [(" OR c.used_at IS NOT NULL", "")],
+ "phone_unproven": [("     OR (c.purpose = 'start' AND c.phone_digest IS DISTINCT FROM p_phone_digest)\n", "")],
+ "wrong_not_counted": [("    UPDATE application_codes SET wrong_tries = wrong_tries + 1 WHERE id = p_code;\n", "")],
+ "signin_nobody": [("\n     OR (c.purpose = 'sign_in' AND c.application_id IS NULL) THEN", " THEN")],
+ "signin_any_phone": [(" AND contact_email = v_email AND contact_phone = p_phone\n", " AND contact_email = v_email\n")],
+ "session_end_ignored": [(" AND s.ended_at IS NULL", "")],
+ "session_expiry_ignored": [(" AND s.expires_at > auth_now()\n$$;", "\n$$;")],
+ "start_makes_user": [("  INSERT INTO society_applications (contact_name, contact_email, contact_phone, society_name)\n",
+                       "  INSERT INTO users (full_name) VALUES (btrim(p_contact_name));\n  INSERT INTO society_applications (contact_name, contact_email, contact_phone, society_name)\n")],
+ "editable_after_submit": [("WHERE id = p_app AND state IN ('draft', 'sent_back')) THEN", "WHERE id = p_app) THEN")],
+ "email_ration_off": [("WHERE email = v_email AND issued_at > auth_now() - interval '1 hour') >= 5", "WHERE email = v_email AND issued_at > auth_now() - interval '1 hour') >= 500")],
+ "phone_ration_off": [("WHERE phone = p_phone AND issued_at > auth_now() - interval '1 hour') >= 5", "WHERE phone = p_phone AND issued_at > auth_now() - interval '1 hour') >= 500")],
+ "ip_ration_off": [("WHERE from_ip = p_ip AND issued_at > auth_now() - interval '1 hour') >= 20", "WHERE from_ip = p_ip AND issued_at > auth_now() - interval '1 hour') >= 2000")],
+ "already_open_off": [("    IF EXISTS (SELECT 1 FROM society_applications WHERE state IN ('draft', 'submitted', 'sent_back')\n                AND (contact_email",
+                       "    IF false AND EXISTS (SELECT 1 FROM society_applications WHERE state IN ('draft', 'submitted', 'sent_back')\n                AND (contact_email")],
+ "quorum_arith_off": [("  IF sigs - 1 < a.withdrawal_quorum THEN", "  IF sigs < a.withdrawal_quorum THEN")],
+ "contact_exec_off": [("  IF NOT EXISTS (SELECT 1 FROM application_people WHERE application_id = p_app AND phone = a.contact_phone AND post IS NOT NULL) THEN",
+                       "  IF false THEN")],
+ "docs_count_off": [("WHERE application_id = p_app) < 3 THEN", "WHERE application_id = p_app) < 1 THEN")],
+ "doc_size_off": [("BETWEEN 1 AND 716800", "BETWEEN 1 AND 99999999")],
+ "doc_not_replaced": [("  ON CONFLICT (application_id, kind) DO UPDATE\n    SET file_name = EXCLUDED.file_name, content_type = EXCLUDED.content_type, data = EXCLUDED.data, uploaded_at = auth_now();",
+                       "  ON CONFLICT (application_id, kind) DO NOTHING;")],
+ "c_submit_broken": [("  SELECT * INTO a FROM society_applications WHERE id = p_app FOR UPDATE;\n  IF a.registration_number",
+                      "  PERFORM auth_refuse('application_details_complete', 'broken');\n  SELECT * INTO a FROM society_applications WHERE id = p_app FOR UPDATE;\n  IF a.registration_number")],
+}
+
+ignore = "CREATE FUNCTION m0_ignore(p_code TEXT, p_message TEXT) RETURNS void LANGUAGE sql AS $$ SELECT NULL::void $$;\n"
+m0body = body.replace("BEGIN;\n", "BEGIN;\n" + ignore, 1).replace("PERFORM auth_refuse(", "PERFORM m0_ignore(")
+open(os.path.join(REPO, "test/tier1/0078_interface.sql"), "w", encoding="utf-8", newline="\n").write(
+    '-- 0078\'s INTERFACE: "M0" for suite 0078, GENERATED (gen0078.py): the\n-- migration with every refusal a no-op; no rule refuses.\n' + m0body)
+
+out = os.path.join(REPO, "test/tier1/mutants_0078")
+os.makedirs(out, exist_ok=True)
+for f in os.listdir(out):
+    os.remove(os.path.join(out, f))
+down = open(os.path.join(REPO, "migrations/0078_society_applications.down.sql"), encoding="utf-8").read()
+undo = down.replace("COMMIT;\n", "") + "DROP FUNCTION m0_ignore(TEXT, TEXT);\n"
+mbody = body.replace("BEGIN;\n", undo, 1)
+for name, edits in R.items():
+    t = mbody
+    for old, new in edits:
+        t = rep(t, old, new, name)
+    fn = name if name.startswith("c_") else "m_" + name
+    open(os.path.join(out, fn + ".sql"), "w", encoding="utf-8", newline="\n").write(
+        f"-- 0078 mutant {name}, GENERATED by gen0078.py. Applied over 0078_interface.sql, which it undoes first.\n" + t)
+print("ok", len(R), "mutants")

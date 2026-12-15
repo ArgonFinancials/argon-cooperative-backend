@@ -98,9 +98,9 @@ func newFakeAPIWith(f *fakeAPI) http.Handler {
 	if f.brk == "router_errors_plain" {
 		opts = api.ChiServerOptions{} // the generated default: text/plain
 	}
-	h := api.HandlerWithOptions(api.NewStrictHandlerWithOptions(f, nil, api.StrictHTTPServerOptions{
+	h := api.HandlerWithOptions(api.NewStrictHandlerWithOptions(f, []api.StrictMiddlewareFunc{f.appCookies}, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: api.RequestError, ResponseErrorHandlerFunc: api.ResponseError}), opts)
-	return f.keepRawBody(f.sessionLayer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return f.applicationLayer(h, f.keepRawBody(f.sessionLayer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, ok := f.caller(r)
 		if !ok {
 			user, ok = f.deviceCaller(r) // device_cookie_authenticates only
@@ -146,7 +146,7 @@ func newFakeAPIWith(f *fakeAPI) http.Handler {
 		}
 		w.WriteHeader(rec.status)
 		w.Write(body)
-	})))
+	}))))
 }
 
 type recorder struct {

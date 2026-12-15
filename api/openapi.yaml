@@ -3428,6 +3428,124 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/StaffAct' } }
+    ApplicationCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [purpose, email, phone]
+      description: "0078: ask for codes. start: one code to the email and another to the phone. sign_in: one code, sent to both."
+      properties:
+        purpose: { type: string, enum: [start, sign_in] }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string, description: "A Nigerian number in +234 form." }
+    ApplicationCodeSent:
+      type: object
+      additionalProperties: false
+      required: [codeId]
+      description: "The codes were sent. Never the code itself. A sign-in for no application answers the same way."
+      properties:
+        codeId: { type: string, format: uuid }
+    StartApplication:
+      type: object
+      additionalProperties: false
+      required: [codeId, emailCode, phoneCode, contactName, societyName]
+      properties:
+        codeId: { type: string, format: uuid }
+        emailCode: { type: string, maxLength: 12 }
+        phoneCode: { type: string, maxLength: 12 }
+        contactName: { type: string, maxLength: 200 }
+        societyName: { type: string, maxLength: 200 }
+    ApplicationSignIn:
+      type: object
+      additionalProperties: false
+      required: [codeId, code]
+      properties:
+        codeId: { type: string, format: uuid }
+        code: { type: string, maxLength: 12 }
+    ApplicationDetails:
+      type: object
+      additionalProperties: false
+      description: "The society's details; absent fields are left as they are."
+      properties:
+        societyName: { type: string, maxLength: 200 }
+        registrationNumber: { type: string, maxLength: 100 }
+        stateDirectorate: { type: string, maxLength: 100 }
+        plan: { $ref: '#/components/schemas/SocietyPlan' }
+        bankName: { type: string, maxLength: 200 }
+        accountNumber: { type: string, maxLength: 10 }
+        accountName: { type: string, maxLength: 200 }
+        withdrawalQuorum: { type: integer, minimum: 2, maximum: 9 }
+        writeOffQuorum: { type: integer, minimum: 2, maximum: 9 }
+        signaturesRequired: { type: integer, minimum: 2, maximum: 9 }
+    ApplicationPerson:
+      type: object
+      additionalProperties: false
+      required: [fullName, phone, memberNumber]
+      properties:
+        fullName: { type: string, maxLength: 200 }
+        phone: { type: string }
+        email: { type: string, maxLength: 254 }
+        memberNumber: { type: string, maxLength: 50 }
+        joinedOn: { type: string, format: date }
+        post: { type: string, enum: [chairman, secretary, treasurer, internal_auditor, branch_officer, loan_officer] }
+        signatory: { type: boolean }
+    ApplicationPeople:
+      type: object
+      additionalProperties: false
+      required: [people]
+      properties:
+        people: { type: array, maxItems: 5000, items: { $ref: '#/components/schemas/ApplicationPerson' } }
+    ApplicationDocumentKind:
+      type: string
+      enum: [registration_certificate, cac, bye_laws]
+    ApplicationDocument:
+      type: object
+      additionalProperties: false
+      required: [fileName, contentType, dataBase64]
+      description: "At most 700 KB before encoding."
+      properties:
+        fileName: { type: string, maxLength: 200 }
+        contentType: { type: string, enum: [application/pdf, image/jpeg, image/png] }
+        dataBase64: { type: string, maxLength: 960000 }
+    ApplicationDocumentInfo:
+      type: object
+      additionalProperties: false
+      required: [kind, fileName, contentType, sizeBytes, uploadedAt]
+      properties:
+        kind: { $ref: '#/components/schemas/ApplicationDocumentKind' }
+        fileName: { type: string }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
+        uploadedAt: { type: string, format: date-time }
+    Application:
+      type: object
+      additionalProperties: false
+      required: [id, state, contactName, contactEmail, contactPhone, societyName, withdrawalQuorum, writeOffQuorum, signaturesRequired, people, documents, createdAt, csrfToken]
+      description: |
+        0078: a society's application to join Argon, as its contact person
+        sees it. Data only: nobody in it is a member or officer until Argon
+        approves it (0079).
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [draft, submitted, sent_back, approved, withdrawn] }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        societyName: { type: string }
+        registrationNumber: { type: string, nullable: true }
+        stateDirectorate: { type: string, nullable: true }
+        plan: { type: string, nullable: true, description: "wallet or own_bank (SocietyPlan); null until chosen." }
+        bankName: { type: string, nullable: true }
+        accountNumber: { type: string, nullable: true }
+        accountName: { type: string, nullable: true }
+        withdrawalQuorum: { type: integer }
+        writeOffQuorum: { type: integer }
+        signaturesRequired: { type: integer }
+        people: { type: array, items: { $ref: '#/components/schemas/ApplicationPerson' } }
+        documents: { type: array, items: { $ref: '#/components/schemas/ApplicationDocumentInfo' } }
+        createdAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        sentBackReason: { type: string, nullable: true }
+        csrfToken: { type: string, description: "Sent back as X-CSRF-Token on every change to the application." }
   securitySchemes:
     session:
       type: http
@@ -8342,3 +8460,212 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Problem' }
+
+  /applications/codes:
+    post:
+      operationId: requestApplicationCode
+      x-argon-built: true
+      summary: Codes to start a society's application, or to sign in to it (public, 0078)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationCodeRequest' } } }
+      responses:
+        '202':
+          description: Sent.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationCodeSent' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_email_shape, application_phone_e164, application_code_rationed, application_already_open, application_start_two_codes."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '503':
+          description: "codes_unavailable: this server cannot send codes."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications:
+    post:
+      operationId: startApplication
+      x-argon-built: true
+      summary: The contact person proves their email and phone and the application opens (public, 0078)
+      description: The application's session leaves in its own cookie; the body carries the CSRF token.
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/StartApplication' } } }
+      responses:
+        '201':
+          description: Opened.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "code_wrong (a try counted), code_spent (used, expired or five wrong: ask again), application_names."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/sessions:
+    post:
+      operationId: signInApplication
+      x-argon-built: true
+      summary: The contact person signs in to their application with a code (public, 0078)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationSignIn' } } }
+      responses:
+        '200':
+          description: Signed in.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "code_wrong, code_spent."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/sign-out:
+    post:
+      operationId: endApplicationSession
+      x-argon-built: true
+      summary: Sign out of the application (0078)
+      security: []
+      responses:
+        '204':
+          description: Signed out.
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "csrf_failed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/current:
+    get:
+      operationId: getApplication
+      x-argon-built: true
+      summary: The application this session holds (0078)
+      security: []
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    put:
+      operationId: updateApplication
+      x-argon-built: true
+      summary: The society's details (0078)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationDetails' } } }
+      responses:
+        '200':
+          description: Saved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "csrf_failed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_not_editable, application_plan_known, application_account_number, withdrawal_quorum_at_least_two, write_off_quorum_at_least_two, signatures_required_at_least_two, application_names."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/current/people:
+    put:
+      operationId: setApplicationPeople
+      x-argon-built: true
+      summary: The society's executives and members, the whole list each time (0078)
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationPeople' } } }
+      responses:
+        '200':
+          description: Saved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "csrf_failed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_not_editable, member_phone_e164, member_email_shape, application_person_named, application_member_number_once, application_phone_once, application_post_once, application_signatory_holds_post. The message names the line."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/current/documents/{kind}:
+    get:
+      operationId: getApplicationDocument
+      x-argon-built: true
+      summary: One of the application's documents (0078)
+      security: []
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: '#/components/schemas/ApplicationDocumentKind' } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationDocument' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not uploaded.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+    put:
+      operationId: putApplicationDocument
+      x-argon-built: true
+      summary: Upload a document, replacing any of its kind (0078)
+      security: []
+      parameters:
+        - { name: kind, in: path, required: true, schema: { $ref: '#/components/schemas/ApplicationDocumentKind' } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationDocument' } } }
+      responses:
+        '200':
+          description: Saved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '400':
+          description: "bad_request: malformed, or not base64."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "csrf_failed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_not_editable, application_document_size (over 700 KB), application_document_type, application_document_file_name."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /applications/current/submission:
+    post:
+      operationId: submitApplication
+      x-argon-built: true
+      summary: Submit the application for Argon's review, complete (0078)
+      security: []
+      responses:
+        '200':
+          description: Submitted.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Application' } } }
+        '401':
+          description: "application_unauthenticated."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "csrf_failed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_not_editable, application_details_complete, application_own_bank_account, application_executives, application_contact_is_executive, application_signatories_reach_quorum, application_documents_complete."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }

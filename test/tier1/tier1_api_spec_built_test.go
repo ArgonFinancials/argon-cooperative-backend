@@ -22,7 +22,9 @@ package tier1
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -176,6 +178,15 @@ func callOnce(t *testing.T, srv *httptest.Server, o specOp, token string) (int, 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	// 0078: an application's own endpoints answer only its own session, in its
+	// cookie with its CSRF token; a member's session reaches none of them.
+	if strings.HasPrefix(o.path, "/applications/current") || o.path == "/applications/sign-out" {
+		_, tok := newApplicant().opened(t)
+		req.AddCookie(&http.Cookie{Name: applyCookie, Value: tok})
+		m := hmac.New(sha256.New, testCSRFKey)
+		m.Write([]byte("argon-application-csrf:" + tok))
+		req.Header.Set("X-CSRF-Token", hex.EncodeToString(m.Sum(nil)))
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

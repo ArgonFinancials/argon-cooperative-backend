@@ -93,7 +93,7 @@ func NewServer(d Deps) (http.Handler, error) {
 	}
 	// The router's own refusals (a missing header, a malformed parameter)
 	// answer in the same JSON Problem as everything else: one contract.
-	h := HandlerWithOptions(NewStrictHandlerWithOptions(s, []StrictMiddlewareFunc{s.browserSignIn}, StrictHTTPServerOptions{
+	h := HandlerWithOptions(NewStrictHandlerWithOptions(s, []StrictMiddlewareFunc{s.browserSignIn, s.applicationCookies}, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  RequestError,
 		ResponseErrorHandlerFunc: ResponseError,
 	}), ChiServerOptions{ErrorHandlerFunc: RequestError})
