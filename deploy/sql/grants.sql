@@ -728,5 +728,18 @@ BEGIN
   END IF;
 END $$;
 
+-- 0077: the society reminds members short of the month's target on its day;
+-- the wallet worker runs it. The app reads the runs; neither role writes them
+-- but through the function.
+DO $$
+BEGIN
+  IF to_regclass('public.contribution_reminder_runs') IS NOT NULL THEN
+    GRANT SELECT ON contribution_reminder_runs TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT EXECUTE ON FUNCTION contribution_remind_due(uuid) TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;

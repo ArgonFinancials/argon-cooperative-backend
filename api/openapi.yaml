@@ -1813,6 +1813,10 @@ components:
           allOf: [{ $ref: '#/components/schemas/Magnitude' }]
         argonIdPrefix: { type: string, nullable: true, description: "The prefix of its members' Argon IDs (0052), e.g. TAF in AGTAF-0001." }
         loanMinMembershipMonths: { type: integer, description: "Months a member belongs before applying for a loan (0070); 0: no wait." }
+        contributionDueDay: { type: integer, nullable: true, description: "The day of the month contributions are due, 1 to 28 (0077); null: none." }
+        contributionReminderDays: { type: integer, nullable: true, description: "Days before the due day the society reminds every member short of the month's target, by itself (0077); null: no automatic reminder." }
+        projectPayoutSignaturesRequired: { type: integer, nullable: true, description: "Signatures a project payout needs (0077); null: as many as a withdrawal." }
+        projectDeadlineDays: { type: integer, nullable: true, description: "A new project's default deadline, days ahead (0077); null: none." }
         withdrawalCapRequestKobo:
           nullable: true
           description: "The most one withdrawal request may ask (0069); null: no limit."
@@ -2100,9 +2104,16 @@ components:
         basis points 0 to 10000, longest term 1 to 120 months, guarantors 0 to
         9, savings multiple as a percentage 1 to 100000 (300 is 3 times); and
         for the society, months of membership before applying, 0 to 120.
+        Contributions and projects (0077): the monthly target in kobo, above 0;
+        the due day 1 to 28; reminder days before it 1 to 27 (the society then
+        reminds everyone short by itself); project payout signatures 2 to 9;
+        a new project's default deadline 1 to 366 days ahead. For the last
+        four, 0 clears (no due day, no automatic reminder, as many signatures
+        as a withdrawal, no default deadline).
       enum: [signature_count, withdrawal_quorum, write_off_quorum, withdrawal_request_days, account_floor, guard_threshold,
              withdrawal_cap_request, withdrawal_cap_month,
-             loan_rate_bp, loan_max_term_months, loan_guarantors, loan_savings_multiple_pct, loan_min_membership_months]
+             loan_rate_bp, loan_max_term_months, loan_guarantors, loan_savings_multiple_pct, loan_min_membership_months,
+             monthly_target, contribution_due_day, contribution_reminder_days, project_payout_quorum, project_deadline_days]
 
     ProposeRuleChange:
       type: object

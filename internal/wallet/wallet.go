@@ -86,6 +86,9 @@ type Round struct {
 	// Refunded: projects whose deadline passed unfunded, everyone's money
 	// back in their savings (0066).
 	Refunded int
+	// Reminded: members short of the month's target reminded by their
+	// society on its reminder day (0077), in the app only.
+	Reminded int
 }
 
 type Config struct {
@@ -189,6 +192,11 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 	// to their savings (0066).
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT project_refund_expired(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Refunded); err != nil {
 		return r, fmt.Errorf("wallet: refunding projects past their deadline: %w", err)
+	}
+	// A society reminds, on its reminder day, every member short of the
+	// month's target (0077): once a day, in the app's notifications.
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_remind_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Reminded); err != nil {
+		return r, fmt.Errorf("wallet: reminding members short of the month's target: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err

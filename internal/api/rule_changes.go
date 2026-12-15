@@ -24,7 +24,8 @@ var ruleChangeRefusals = map[string]bool{
 	"rule_change_one_at_a_time": true, "rule_change_cannot_reach_quorum": true,
 	"withdrawal_cap_not_negative": true, "rule_change_product": true, "rule_change_rate_sane": true,
 	"rule_change_term_sane": true, "rule_change_guarantors_sane": true, "rule_change_multiple_sane": true,
-	"rule_change_membership_sane": true,
+	"rule_change_membership_sane": true, "rule_change_target_positive": true, "rule_change_due_day_sane": true,
+	"rule_change_reminder_days_sane": true, "rule_change_deadline_days_sane": true,
 }
 
 var ruleSettings = map[RuleSetting]bool{
@@ -33,6 +34,8 @@ var ruleSettings = map[RuleSetting]bool{
 	RuleSettingWithdrawalCapRequest: true, RuleSettingWithdrawalCapMonth: true,
 	RuleSettingLoanRateBp: true, RuleSettingLoanMaxTermMonths: true, RuleSettingLoanGuarantors: true,
 	RuleSettingLoanSavingsMultiplePct: true, RuleSettingLoanMinMembershipMonths: true,
+	RuleSettingMonthlyTarget: true, RuleSettingContributionDueDay: true, RuleSettingContributionReminderDays: true,
+	RuleSettingProjectPayoutQuorum: true, RuleSettingProjectDeadlineDays: true,
 }
 
 func (s *server) ProposeRuleChange(ctx context.Context, req ProposeRuleChangeRequestObject) (ProposeRuleChangeResponseObject, error) {

@@ -366,3 +366,31 @@ func TestApiReads08_ALoanProductsRateIsProposedOnTheProduct(t *testing.T) {
 		t.Fatalf("NOT SHOWN — the months of membership before borrowing: %d %s; want 6", r.status, r.body)
 	}
 }
+
+// 0077: an executive proposes the society's contribution due day over HTTP;
+// the officers read the society's contribution and project rules.
+func TestApiReads09_ContributionAndProjectRulesAreProposedAndRead(t *testing.T) {
+	lw := newLoanRuleWorld(t)
+	w := &readsAPI{api: &mapi{srv: apiServer(t)}}
+	r := w.api.onTok(t, http.MethodPost, signIn(t, lw.sec), "/societies/"+lw.c.s.id+"/rule-changes", map[string]any{
+		"pinProofId": stepUp(t, lw.sec, "rule_change_proposal"), "setting": "contribution_due_day", "value": 12,
+		"resolutionRef": "AGM-2026-12", "resolutionDate": "2026-11-30", "reason": "contributions by the 12th"})
+	if r.status != http.StatusCreated {
+		t.Fatalf("NOT PROPOSED — the 12th as the due day: %d %s; want 201", r.status, r.body)
+	}
+	for setting, v := range map[string]int64{"contribution_due_day": 12, "contribution_reminder_days": 2, "project_payout_quorum": 3, "project_deadline_days": 30} {
+		setRule(t, lw.c.s.id, setting, v)
+	}
+	var rules struct {
+		Due      *int `json:"contributionDueDay"`
+		Remind   *int `json:"contributionReminderDays"`
+		Quorum   *int `json:"projectPayoutSignaturesRequired"`
+		Deadline *int `json:"projectDeadlineDays"`
+	}
+	r = w.api.onTok(t, http.MethodGet, signIn(t, lw.s1), "/societies/"+lw.c.s.id+"/settings", nil)
+	json.Unmarshal(r.body, &rules)
+	if r.status != http.StatusOK || rules.Due == nil || *rules.Due != 12 || rules.Remind == nil || *rules.Remind != 2 ||
+		rules.Quorum == nil || *rules.Quorum != 3 || rules.Deadline == nil || *rules.Deadline != 30 {
+		t.Fatalf("NOT SHOWN — the contribution and project rules: %d %s; want due the 12th, reminded 2 days before, 3 signatures, 30 days", r.status, r.body)
+	}
+}

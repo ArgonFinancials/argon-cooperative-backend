@@ -29,6 +29,7 @@
 //	sweep_believed              a deposit in the history credited without VFD's requery
 //	rematch_skipped             claims a race missed never matched
 //	loans_never_collected       loan instalments due never taken from savings (0060)
+//	reminders_never_sent        no member short of the month's target reminded on the society's day (0077)
 //	banks_never_taken           VFD's list of banks never taken
 //	banks_taken_every_time      VFD's list taken on every tick, not once a day
 //	bank_unchecked              a member's bank details never checked with VFD (0040)
@@ -148,6 +149,12 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 	// to their savings (0066).
 	if err := w.cfg.DB.QueryRow(ctx, `SELECT project_refund_expired(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Refunded); err != nil {
 		return r, fmt.Errorf("wallet: refunding projects past their deadline: %w", err)
+	}
+	// A society reminds, on its reminder day, every member short of the
+	// month's target (0077).
+	if w.brk == "reminders_never_sent" {
+	} else if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_remind_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Reminded); err != nil {
+		return r, fmt.Errorf("wallet: reminding members short of the month's target: %w", err)
 	}
 	if err := w.sweep(ctx, &r); err != nil {
 		return r, err
