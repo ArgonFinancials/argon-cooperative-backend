@@ -52,7 +52,18 @@ func writeGate(t *testing.T, store string, drillAge, fileAge time.Duration) {
 
 func gateOpen(t *testing.T) { writeGate(t, "s3://argon-backups/prod", 24*time.Hour, time.Hour) }
 
-var codeShape = regexp.MustCompile(`[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}`)
+// codeShape: a one-time code standing on its own. Bounded so that a UUID's
+// all-digit groups ("…-1234-5678-9012-3456…") are not taken for one: that
+// matched by chance, about once in a few hundred responses (CI 49503989288).
+var codeShape = regexp.MustCompile(`(?:^|[^0-9A-Za-z-])([0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3})(?:[^0-9A-Za-z-]|$)`)
+
+// loginCodeIn: the first code standing in s, without what bounds it; "" if none.
+func loginCodeIn(s string) string {
+	if m := codeShape.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // wholeDigest: a whole enrolment code's digest under the tests' code key, as
 // the auth service computes it (internal/auth/codes.go), written out again
@@ -198,7 +209,7 @@ func TestApiStaffActs03_AnOfficersCodeGoesToTheirPhoneNeverToStaff(t *testing.T)
 	if len(texts) != 1 {
 		t.Fatalf("NOT TO THEIR PHONE — %d texts to the officer's own phone (all sends: %d); want one", len(texts), len(sms.sent))
 	}
-	code := codeShape.FindString(texts[0])
+	code := loginCodeIn(texts[0])
 	if code == "" || strings.Contains(string(r.body), code) || codeShape.Match(r.body) {
 		t.Fatalf("SHOWN — the code %q in the text, and the response %s; want a code in the text, none in the response", code, r.body)
 	}

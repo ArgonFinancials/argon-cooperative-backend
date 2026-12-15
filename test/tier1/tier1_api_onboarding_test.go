@@ -109,7 +109,7 @@ func TestApiStaffOnboard01_EachIsSentTheirOwnIdAndCodeStaffSeeNone(t *testing.T)
 	if len(mails) != 1 {
 		t.Fatalf("NOT EMAILED — %d messages with a code to the chairman's email; want 1", len(mails))
 	}
-	code := codeShape.FindString(mails[0].Text)
+	code := loginCodeIn(mails[0].Text)
 	if !strings.Contains(mails[0].Text, o.People[0].ArgonId) || code == "" || wholeDigest(code) != codeHeld(t, o.People[0].MemberId) {
 		t.Fatalf("WRONG DETAILS — the chairman's email does not carry their Argon ID %s and the code the database holds: %q", o.People[0].ArgonId, mails[0].Text)
 	}
@@ -117,7 +117,7 @@ func TestApiStaffOnboard01_EachIsSentTheirOwnIdAndCodeStaffSeeNone(t *testing.T)
 	if len(texts) != 1 {
 		t.Fatalf("NOT TEXTED — %d texts to the member's phone %s; want 1", len(texts), phone)
 	}
-	code = codeShape.FindString(texts[0])
+	code = loginCodeIn(texts[0])
 	if !strings.Contains(texts[0], o.People[2].ArgonId) || code == "" || wholeDigest(code) != codeHeld(t, o.People[2].MemberId) {
 		t.Fatalf("WRONG DETAILS — the member's text does not carry their Argon ID %s and the code the database holds: %q", o.People[2].ArgonId, texts[0])
 	}
@@ -239,7 +239,7 @@ func TestApiStaffOnboard06_AResendGoesToTheAddressOnRecordNeverAnswered(t *testi
 	if len(texts) != 2 {
 		t.Fatalf("NOT TEXTED — %d texts to the phone on record; want 2", len(texts))
 	}
-	if c := codeShape.FindString(texts[1]); c == "" || wholeDigest(c) != codeHeld(t, o.People[2].MemberId) {
+	if c := loginCodeIn(texts[1]); c == "" || wholeDigest(c) != codeHeld(t, o.People[2].MemberId) {
 		t.Fatalf("WRONG CODE — the resent text does not carry the code now held: %q", texts[1])
 	}
 	r = w.call(t, http.MethodPost, w.sa1, "/staff/members/"+w.member+"/login-details", map[string]any{"reason": "a member staff never onboarded"})
