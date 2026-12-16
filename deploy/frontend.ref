@@ -185,4 +185,9 @@
 # review contact tiles, the console rail 64 px on a phone, "Back to" links and
 # landing/footer links 44 px. No look change. Vendored spec identical to
 # f46334b's (read 2026-12-16). Gate 33/33.
-17b4e1966e8365e47475f361453ac09326a28055
+# 83bdcec (2026-12-16): on 17b4e19, the staff review's registered name,
+# account name and contact email take a full row (globals.css and
+# LiveApplications only). Spec identical to f46334b's. Gate 33/33 (five browser
+# suites timed out under machine load in the full run, then passed alone on the
+# same build; shells needed two reruns).
+83bdcec9f73bef3a7842fef24687119f807b9d2f
