@@ -3546,6 +3546,79 @@ components:
         submittedAt: { type: string, format: date-time, nullable: true }
         sentBackReason: { type: string, nullable: true }
         csrfToken: { type: string, description: "Sent back as X-CSRF-Token on every change to the application." }
+    StaffApplicationSummary:
+      type: object
+      additionalProperties: false
+      required: [id, state, societyName, contactName, contactEmail, contactPhone, peopleCount, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [draft, submitted, sent_back, approved, withdrawn] }
+        societyName: { type: string }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        plan: { type: string, nullable: true }
+        peopleCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time, nullable: true }
+    StaffApplicationList:
+      type: object
+      additionalProperties: false
+      required: [applications]
+      properties:
+        applications: { type: array, items: { $ref: '#/components/schemas/StaffApplicationSummary' } }
+    StaffApplication:
+      type: object
+      additionalProperties: false
+      required: [id, state, contactName, contactEmail, contactPhone, societyName, withdrawalQuorum, writeOffQuorum, signaturesRequired, people, documents, createdAt]
+      description: "0079: a society's application as Argon staff review it; every read recorded."
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [draft, submitted, sent_back, approved, withdrawn] }
+        contactName: { type: string }
+        contactEmail: { type: string }
+        contactPhone: { type: string }
+        societyName: { type: string }
+        registrationNumber: { type: string, nullable: true }
+        stateDirectorate: { type: string, nullable: true }
+        plan: { type: string, nullable: true }
+        bankName: { type: string, nullable: true }
+        accountNumber: { type: string, nullable: true }
+        accountName: { type: string, nullable: true }
+        withdrawalQuorum: { type: integer }
+        writeOffQuorum: { type: integer }
+        signaturesRequired: { type: integer }
+        people: { type: array, items: { $ref: '#/components/schemas/ApplicationPerson' } }
+        documents: { type: array, items: { $ref: '#/components/schemas/ApplicationDocumentInfo' } }
+        createdAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        sentBackReason: { type: string, nullable: true }
+        societyId: { type: string, format: uuid, nullable: true }
+    SendBackApplication:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 2000, description: "What to fix; the contact person is emailed it." }
+    ApproveApplication:
+      type: object
+      additionalProperties: false
+      required: [code, requestDays, guardThresholdKobo, reason, pinProofId]
+      properties:
+        code: { type: string, minLength: 2, maxLength: 20, pattern: '^[A-Z0-9]+$' }
+        requestDays: { type: integer, minimum: 1, maximum: 366 }
+        guardThresholdKobo: { type: string, pattern: '^[0-9]+$' }
+        reason: { type: string, maxLength: 2000 }
+        pinProofId: { type: string, format: uuid, description: "The super admin's own PIN, entered for society_founding." }
+    ApplicationApproved:
+      type: object
+      additionalProperties: false
+      required: [societyId, onboardingId]
+      description: "Founded, on its plan, everyone onboarded; their login details are being sent (read them with getOnboarding)."
+      properties:
+        societyId: { type: string, format: uuid }
+        onboardingId: { type: string, format: uuid }
   securitySchemes:
     session:
       type: http
@@ -8668,4 +8741,127 @@ paths:
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
         '422':
           description: "application_not_editable, application_details_complete, application_own_bank_account, application_executives, application_contact_is_executive, application_signatories_reach_quorum, application_documents_complete."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+
+  /staff/applications:
+    get:
+      operationId: listApplications
+      x-argon-built: true
+      summary: Societies' applications, for Argon staff to review (0079); the read is recorded
+      security: [{ session: [] }]
+      parameters:
+        - { name: state, in: query, required: false, schema: { type: string, enum: [draft, submitted, sent_back, approved, withdrawn] } }
+      responses:
+        '200':
+          description: OK, newest submitted first.
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffApplicationList' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not Argon staff.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /staff/applications/{applicationId}:
+    get:
+      operationId: getStaffApplication
+      x-argon-built: true
+      summary: One application, its people and documents listed (0079); the read is recorded
+      security: [{ session: [] }]
+      parameters:
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffApplication' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not Argon staff, or no such application.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /staff/applications/{applicationId}/documents/{kind}:
+    get:
+      operationId: getStaffApplicationDocument
+      x-argon-built: true
+      summary: One of an application's documents (0079); the read is recorded
+      security: [{ session: [] }]
+      parameters:
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: kind, in: path, required: true, schema: { $ref: '#/components/schemas/ApplicationDocumentKind' } }
+      responses:
+        '200':
+          description: OK.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationDocument' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not Argon staff, or no such document.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /staff/applications/{applicationId}/send-back:
+    post:
+      operationId: sendBackApplication
+      x-argon-built: true
+      summary: Send a submitted application back, saying what to fix; its contact person is emailed (0079)
+      security: [{ session: [] }]
+      parameters:
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/SendBackApplication' } } }
+      responses:
+        '200':
+          description: Sent back.
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffApplication' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not Argon staff, or no such application.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_sent_back_says_why, application_not_submitted."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+  /staff/applications/{applicationId}/approval:
+    post:
+      operationId: approveApplication
+      x-argon-built: true
+      summary: A super admin approves an application on their own PIN; the society is founded and everyone onboarded (0079)
+      description: |
+        Behind the backup gate, as founding is. In one transaction: the society
+        founded from the application, put on its plan, everyone on its list
+        onboarded (0053), each sent their login details after the answer.
+      security: [{ session: [] }]
+      parameters:
+        - { name: applicationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ApproveApplication' } } }
+      responses:
+        '201':
+          description: Approved.
+          content: { application/json: { schema: { $ref: '#/components/schemas/ApplicationApproved' } } }
+        '400':
+          description: "bad_request: malformed."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '401':
+          description: No session, or one that is not valid.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '403':
+          description: "not_permitted (not a super admin); step_up_required."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '404':
+          description: Not Argon staff, or no such application.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '409':
+          description: "code_taken: a society already has this code."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '422':
+          description: "application_not_submitted, staff_onboarding_says_why, and the onboarding's refusals by line."
+          content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }
+        '503':
+          description: "backup_gate_closed; email_unavailable or sms_unavailable (nothing done)."
           content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } }

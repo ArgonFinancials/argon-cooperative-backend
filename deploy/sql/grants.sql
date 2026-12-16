@@ -762,5 +762,19 @@ BEGIN
   END IF;
 END $$;
 
+-- 0079: staff review an application. Every read, the send-back and the
+-- approval go through functions that check the caller is staff (a super admin
+-- for the approval, on their own PIN proof); the app writes no review column
+-- and no read record itself, so a read is never shown unrecorded.
+DO $$
+BEGIN
+  IF to_regclass('public.application_reads') IS NOT NULL THEN
+    GRANT SELECT ON application_reads TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_read_by(uuid, uuid, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_send_back(uuid, uuid, text) TO argon_app;
+    GRANT EXECUTE ON FUNCTION application_approve(uuid, uuid, uuid, text, int, bigint, text) TO argon_app;
+  END IF;
+END $$;
+
 -- migrate's bookkeeping is not the app's business.
 REVOKE ALL ON schema_migrations FROM argon_app;
