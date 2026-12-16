@@ -177,4 +177,12 @@
 # reason; approve for super admins (suggested code, confirmation naming the
 # people, PIN for society_founding), then the onboarding's sending. Vendored
 # spec identical to 4303b73's (read 2026-12-16). Gate 32/32 in one full run.
-a051a7a9087b1aee8eb4d37e934f0a2126a22b08
+# 17b4e19 (2026-12-16): on a051a7a, two commits (881b3a8, 17b4e19): every
+# live screen measured at 390x844, 820x1180 and 1440x900 by a new gate suite
+# (verify-screens: no sideways overflow, 44 px tap targets on a phone, no
+# clipped or overlapping text, the member header held, wide tables scroll in
+# their own box), and what it found fixed: sign-up review values wrap, staff
+# review contact tiles, the console rail 64 px on a phone, "Back to" links and
+# landing/footer links 44 px. No look change. Vendored spec identical to
+# f46334b's (read 2026-12-16). Gate 33/33.
+17b4e1966e8365e47475f361453ac09326a28055
