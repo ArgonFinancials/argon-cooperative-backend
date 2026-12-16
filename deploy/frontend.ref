@@ -164,4 +164,11 @@
 # states and the reason it was sent back. Vendored spec identical to
 # 7f5ccf4's (read 2026-12-16). Its session's gate 32/32 (five browser suites
 # timed out under load in the full run and passed alone on the same build).
-b4e840e787c5eada4da45908e653fad38ae2bdbd
+# 1074500 (2026-12-16): on b4e840e, the service worker at v2 (activation
+# deletes every v1 cache, with any saved copy of the old "/" that refreshed to
+# /sign-in); "/" and "/get-started" never stored in or served from a member's
+# cache; pages network-first as before; verify-offline 2b plants the old "/"
+# and an online navigation gets the landing page. Spec and LEDGER_CONTRACT
+# vendored at 4303b73, types regenerated (no screen change). Gate 32/32
+# (verify-demo timed out under load, then passed 15/15 alone on the same build).
+1074500686fe15dd54965c909614e1c28e08c33c
