@@ -190,4 +190,8 @@
 # LiveApplications only). Spec identical to f46334b's. Gate 33/33 (five browser
 # suites timed out under machine load in the full run, then passed alone on the
 # same build; shells needed two reruns).
-83bdcec9f73bef3a7842fef24687119f807b9d2f
+# 02fda59 (2026-12-18): on 83bdcec, the 0080 tier-2 screens: the tier line
+# on Home, Contribute and Me, the NIN sheet (sealed, last four only), the
+# asking/upgraded/refused/failed states, every 409/503 in words. Spec
+# identical to 38f1eb9's. Gate 33/33 (verify-shells passed on re-run).
+02fda5961eaf4b100b5c4f9b9d7871edda155137
