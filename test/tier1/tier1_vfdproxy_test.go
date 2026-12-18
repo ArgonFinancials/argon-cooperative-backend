@@ -17,6 +17,8 @@ package tier1
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -68,7 +70,20 @@ func (u *upstream) count() int { u.mu.Lock(); defer u.mu.Unlock(); return len(u.
 
 func proxyFor(t *testing.T, upstreamURL string, keys [][]byte, log *bytes.Buffer, timeout time.Duration) *httptest.Server {
 	t.Helper()
-	cfg := vfdproxy.Config{Upstream: upstreamURL, Token: pxToken, Keys: keys, Log: log, Timeout: timeout}
+	return proxyWithKYC(t, upstreamURL, "", keys, log, timeout)
+}
+
+// pxKYCFor: KYCUpstreamFor, the relay's or (under a break) the reference's.
+func pxKYCFor(wallet string) string {
+	if _, fake := os.LookupEnv("ARGON_TEST_PROXY_FAKE"); fake {
+		return refKYCUpstreamFor(wallet)
+	}
+	return vfdproxy.KYCUpstreamFor(wallet)
+}
+
+func proxyWithKYC(t *testing.T, upstreamURL, kycURL string, keys [][]byte, log *bytes.Buffer, timeout time.Duration) *httptest.Server {
+	t.Helper()
+	cfg := vfdproxy.Config{Upstream: upstreamURL, KYC: kycURL, Token: pxToken, Keys: keys, Log: log, Timeout: timeout}
 	var h http.Handler
 	var err error
 	if brk, fake := os.LookupEnv("ARGON_TEST_PROXY_FAKE"); fake {
@@ -178,10 +193,12 @@ func TestVfdProxy05_OnlyTheCooperativesFiveCalls(t *testing.T) {
 	up := newUpstream(t, okVFD)
 	var log bytes.Buffer
 	px := proxyFor(t, up.srv.URL, [][]byte{pxKey}, &log, time.Second)
-	// Not approved (2026-12-04): the upgrade call, the docs' "tiers" spelling
-	// of the member's call, a corporate sub-account, and the old refusals.
-	for _, c := range [][2]string{{http.MethodPost, "/client/update"}, {http.MethodPost, "/client/tiers/individual"}, {http.MethodPost, "/client/corporate/sub-account"},
-		{http.MethodPost, "/credit"}, {http.MethodPost, "/transactions"}, {http.MethodGet, "/transfer"}, {http.MethodPost, "/virtualaccount"}} {
+	// Not approved: the docs' "tiers" spelling of the member's call, a
+	// corporate sub-account, converting to corporate, VFD's other KYC calls,
+	// a GET of an approved POST, and the old refusals.
+	for _, c := range [][2]string{{http.MethodPost, "/client/tiers/individual"}, {http.MethodPost, "/client/corporate/sub-account"},
+		{http.MethodPost, "/client/upgrade"}, {http.MethodPost, "/verify/nin"}, {http.MethodGet, "/bulk-upload/kyc-bundle"}, {http.MethodGet, "/client/update"},
+		{http.MethodPost, "/credit"}, {http.MethodPost, "/transactions"}, {http.MethodGet, "/transfer"}, {http.MethodGet, "/virtualaccount"}} {
 		r := pxCall(t, px, c[0], c[1], []byte(`{}`), nil, pxKey, time.Time{})
 		if r.StatusCode != http.StatusForbidden || r.Header.Get(vfdsign.HeaderProxy) != "not_allowed" {
 			t.Fatalf("PASSED — %s %s, signed: %d; want 403 not_allowed (the relay passes the approved calls and nothing else)", c[0], c[1], r.StatusCode)
@@ -313,5 +330,102 @@ func TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded(t *t
 	}
 	if !strings.Contains(rec, `\"rcNumber\":\"RC123456\"`) || !strings.Contains(rec, `\"nin\":\"[redacted]\"`) {
 		t.Fatalf("NOT VERBATIM — the company call's record lost what it may keep, or the NIN is not shown redacted: %s", rec)
+	}
+}
+
+// VFD'S KYC NOTICE (approved 2026-12-16 and 2026-12-18): a member's tier
+// upgrade (POST /client/update, the NIN for tier 2) and an Own bank co-op's
+// fee account (POST /virtualaccount) pass, signed, to VFD's wallet service;
+// the NIN is never in the record.
+func TestVfdProxy11_TheUpgradeAndFeeAccountCallsPassAndTheNINIsNotRecorded(t *testing.T) {
+	up := newUpstream(t, okVFD)
+	var log bytes.Buffer
+	px := proxyFor(t, up.srv.URL, [][]byte{pxKey}, &log, time.Second)
+	calls := []struct {
+		path string
+		body []byte
+	}{
+		{"/client/update", []byte(`{"accountNo":"1001640294","nin":"` + pxNIN + `"}`)},
+		{"/client/update", []byte(`{"accountNo":"1001640335","address":"5, Johnson Str, Ikeja, Lagos"}`)},
+		{"/virtualaccount", []byte(`{"amount":"0","merchantName":"Ifelodun Cooperative","merchantId":"ARGON","reference":"FEE-IFE-2027-01","validityTime":"4320","amountValidation":"A3"}`)},
+	}
+	for _, c := range calls {
+		if r := pxCall(t, px, http.MethodPost, c.path, c.body, nil, pxKey, time.Time{}); r.StatusCode != http.StatusAccepted {
+			t.Fatalf("REFUSED — POST %s, signed: %d (%q); want it passed to VFD (approved for VFD's KYC notice)", c.path, r.StatusCode, r.Header.Get(vfdsign.HeaderProxy))
+		}
+	}
+	if up.count() != len(calls) {
+		t.Fatalf("NOT ASKED — VFD saw %d of the %d calls", up.count(), len(calls))
+	}
+	if !bytes.Equal(up.bodies[0], calls[0].body) {
+		t.Fatalf("CHANGED — VFD was sent %s; want the body as signed", up.bodies[0])
+	}
+	if rec := log.String(); strings.Contains(rec, pxNIN) || !strings.Contains(rec, `\"nin\":\"[redacted]\"`) {
+		t.Fatalf("NIN RECORDED, OR NOT SHOWN REDACTED — %s", rec)
+	}
+}
+
+// A CO-OP'S DOCUMENTS go to VFD's KYC service, not its wallet service, whole
+// (a 3 MB body arrives byte for byte), and the record says what was sent
+// (account, document type, size, a hash) and never what it held.
+func TestVfdProxy12_ADocumentGoesWholeToTheKYCServiceAndIsNeverRecorded(t *testing.T) {
+	wallet := newUpstream(t, okVFD)
+	kycReply := []byte(`{"status":"00","message":"Document upload successful.","data":{"uploadResults":[{"documentType":"CAC_CERTIFICATE","status":"SUCCESS"}]}}`)
+	kyc := newUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(kycReply)
+	})
+	var log bytes.Buffer
+	px := proxyWithKYC(t, wallet.srv.URL, kyc.srv.URL, [][]byte{pxKey}, &log, 5*time.Second)
+	doc := strings.Repeat("QUJDRA", 3<<20/6) // 3 MB of base64, a document's bytes
+	const who = "Folasade Okonkwo-Unique"
+	body := []byte(`{"accountNo":"1000053589","documentType":"cacCertificate","cacCertificate":{"base64Image":"data:image/png;base64,` + doc + `"},"note":"` + who + `"}`)
+	r := pxCall(t, px, http.MethodPost, "/bulk-upload/kyc-bundle", body, nil, pxKey, time.Time{})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("REFUSED — a 3 MB document upload, signed: %d (%q); want it passed to VFD's KYC service", r.StatusCode, r.Header.Get(vfdsign.HeaderProxy))
+	}
+	if got := pxBody(r); !bytes.Equal(got, kycReply) {
+		t.Fatalf("CHANGED — the KYC service's answer came back as %s", got)
+	}
+	if wallet.count() != 0 || kyc.count() != 1 {
+		t.Fatalf("WRONG SERVICE — the wallet service saw %d, the KYC service %d; want the document at the KYC service only", wallet.count(), kyc.count())
+	}
+	if !bytes.Equal(kyc.bodies[0], body) {
+		t.Fatalf("CUT — the KYC service got %d bytes of %d; a document passes whole or not at all", len(kyc.bodies[0]), len(body))
+	}
+	rec := log.String()
+	if strings.Contains(rec, "QUJDRA") || strings.Contains(rec, who) {
+		t.Fatalf("DOCUMENT RECORDED — the record holds the document or a person's details (%d bytes of record)", len(rec))
+	}
+	sum := sha256.Sum256(body)
+	if !strings.Contains(rec, `cacCertificate`) || !strings.Contains(rec, `1000053589`) || !strings.Contains(rec, hex.EncodeToString(sum[:])) {
+		t.Fatalf("UNACCOUNTED — the record does not say which document went for which account, with its hash: %.400s", rec)
+	}
+}
+
+// THE KYC ADDRESS is VFD's own, beside its wallet service, found from the
+// wallet's base URL; without one a document is refused, never sent to the
+// wallet service. A body over the cap is refused whole, never passed cut.
+func TestVfdProxy13_TheKYCAddressIsFoundAndAnOversizeBodyIsRefusedWhole(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api-apps.vfdbank.systems/vtech-wallet/api/v2/wallet2":    "https://api-apps.vfdbank.systems/vtech-kyc/api/v2/kyc",
+		"https://api-devapps.vfdbank.systems/vtech-wallet/api/v1/wallet2": "https://api-devapps.vfdbank.systems/vtech-kyc/api/v2/kyc",
+		"https://vfd.example.com/somewhere-else":                          "",
+	} {
+		if got := pxKYCFor(in); got != want {
+			t.Fatalf("WRONG ADDRESS — KYC for %s is %q; want %q", in, got, want)
+		}
+	}
+	wallet := newUpstream(t, okVFD)
+	var log bytes.Buffer
+	px := proxyFor(t, wallet.srv.URL, [][]byte{pxKey}, &log, time.Second) // a test URL: no KYC address
+	r := pxCall(t, px, http.MethodPost, "/bulk-upload/kyc-bundle", []byte(`{"accountNo":"1000053589","documentType":"tin"}`), nil, pxKey, time.Time{})
+	if r.StatusCode != http.StatusServiceUnavailable || r.Header.Get(vfdsign.HeaderProxy) != "kyc_unconfigured" || wallet.count() != 0 {
+		t.Fatalf("WRONG — no KYC address: %d (%q), the wallet service asked %d times; want 503 kyc_unconfigured and nothing sent", r.StatusCode, r.Header.Get(vfdsign.HeaderProxy), wallet.count())
+	}
+	big := []byte(`{"accountNo":"1001640294","nin":"` + strings.Repeat("7", 1<<20) + `"}`) // over 1 MB on a wallet call
+	r = pxCall(t, px, http.MethodPost, "/client/update", big, nil, pxKey, time.Time{})
+	if r.StatusCode != http.StatusRequestEntityTooLarge || wallet.count() != 0 {
+		t.Fatalf("PASSED CUT — a body over the cap: %d, VFD asked %d times; want 413 and VFD never asked (a cut body is a different request)", r.StatusCode, wallet.count())
 	}
 }

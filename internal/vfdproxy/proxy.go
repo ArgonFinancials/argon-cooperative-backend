@@ -39,6 +39,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -70,15 +71,43 @@ var allowed = map[string]bool{
 	"POST /client/individual":      true, // another account for VFD's existing client (code 929)
 	"GET /bvn-consent":             true, // VFD's BVN consent link
 	"POST /client/release":         true, // lift the hold once consent is given
+	// VFD's KYC notice (approved 2026-12-16 and 2026-12-18):
+	"POST /virtualaccount":         true, // an Own bank co-op's fee account
+	"POST /client/update":          true, // a member's tier upgrade (NIN for tier 2)
+	"POST /bulk-upload/kyc-bundle": true, // a co-op's documents, to VFD's KYC service (kycPaths)
 }
+
+// kycPaths: the calls that go to VFD's KYC service, not its wallet service.
+// Their bodies carry whole documents (base64), so they may be larger, and
+// the record keeps only what they were, never their contents.
+var kycPaths = map[string]bool{"/bulk-upload/kyc-bundle": true}
 
 // bodyCap: the most of a request or an answer read (VFD's are a few hundred bytes).
 const bodyCap = 1 << 20
+
+// kycBodyCap: the most of a KYC upload read. A co-op's document is at most
+// 700 KB (0078), about 930 KB in base64; a call carries one document type,
+// a list of signatories' IDs at most: 16 MB is far above any of them.
+const kycBodyCap = 16 << 20
+
+// walletBase: VFD's wallet service path, which its KYC service sits beside.
+var walletBase = regexp.MustCompile(`/vtech-wallet/api/v[0-9]+/wallet2$`)
+
+// KYCUpstreamFor: VFD's KYC service on the same host as its wallet service
+// (https://…/vtech-wallet/api/v2/wallet2 → https://…/vtech-kyc/api/v2/kyc),
+// or "" for a base URL that is not shaped like VFD's.
+func KYCUpstreamFor(wallet string) string {
+	if !walletBase.MatchString(wallet) {
+		return ""
+	}
+	return walletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v2/kyc")
+}
 
 // Config: the relay's settings. Keys: the signing keys accepted, the current
 // one first (two during a rotation).
 type Config struct {
 	Upstream string        // VFD's base URL, https
+	KYC      string        // VFD's KYC service; empty: KYCUpstreamFor(Upstream)
 	Token    string        // VFD's access token: added to every forwarded call
 	Keys     [][]byte      // at least one, each 32 bytes or more
 	Log      io.Writer     // the record, one line per call (an append-only file)
@@ -111,6 +140,12 @@ func New(cfg Config) (http.Handler, error) {
 		if len(k) < 32 {
 			return nil, errors.New("vfdproxy: every signing key is 32 bytes or more")
 		}
+	}
+	if cfg.KYC == "" {
+		cfg.KYC = KYCUpstreamFor(cfg.Upstream)
+	}
+	if cfg.KYC != "" && !strings.HasPrefix(cfg.KYC, "https://") && !strings.HasPrefix(cfg.KYC, "http://127.0.0.1") {
+		return nil, errors.New("vfdproxy: VFD's KYC URL must be https")
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 50 * time.Second
@@ -146,12 +181,21 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := p.cfg.Now()
 	id := newID()
 	w.Header().Set(vfdsign.HeaderProxyTime, strconv.FormatInt(start.Unix(), 10))
-	body, err := io.ReadAll(io.LimitReader(r.Body, bodyCap))
+	path, query := r.URL.EscapedPath(), r.URL.RawQuery
+	limit := int64(bodyCap)
+	if kycPaths[path] {
+		limit = kycBodyCap
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		p.refuse(w, r, nil, start, id, http.StatusBadRequest, "unreadable", "the request could not be read")
 		return
 	}
-	path, query := r.URL.EscapedPath(), r.URL.RawQuery
+	if int64(len(body)) > limit {
+		// Never a cut body passed on: VFD would read part of a document as all of it.
+		p.refuse(w, r, nil, start, id, http.StatusRequestEntityTooLarge, "too_large", "the request is larger than this relay passes")
+		return
+	}
 	if !allowed[r.Method+" "+path] {
 		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this relay passes the cooperative's approved VFD calls and nothing else")
 		return
@@ -183,7 +227,14 @@ func (p *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Forward it, once.
-	u := strings.TrimRight(p.cfg.Upstream, "/") + path
+	base := p.cfg.Upstream
+	if kycPaths[path] {
+		if base = p.cfg.KYC; base == "" {
+			p.refuse(w, r, body, start, id, http.StatusServiceUnavailable, "kyc_unconfigured", "this relay does not know VFD's KYC address")
+			return
+		}
+	}
+	u := strings.TrimRight(base, "/") + path
 	if query != "" {
 		u += "?" + query
 	}
@@ -259,6 +310,9 @@ func (p *relay) record(r *http.Request, req []byte, start time.Time, id string, 
 		Time: start.UTC().Format(time.RFC3339Nano), ID: id, Method: r.Method, Path: r.URL.EscapedPath(),
 		Query: redactQuery(r.URL.RawQuery), Request: string(redactBVN(req)), Status: status,
 		Response: string(redactBVN(resp)), Outcome: outcome, Ms: p.cfg.Now().Sub(start).Milliseconds(),
+	}
+	if kycPaths[e.Path] {
+		e.Request = kycSummary(req)
 	}
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -361,6 +415,22 @@ func redactQuery(raw string) string {
 		}
 	}
 	return strings.Join(parts, "&")
+}
+
+// kycSummary: what a KYC upload was, never what it held. A document is a
+// person's ID or a co-op's papers, and its fields are names, addresses and
+// dates of birth: the record keeps the account, the document type, the size
+// and a SHA-256 of the body (to match it with what the cooperative sent).
+func kycSummary(b []byte) string {
+	var head struct {
+		AccountNo    any `json:"accountNo"`
+		DocumentType any `json:"documentType"`
+	}
+	json.Unmarshal(b, &head)
+	sum := sha256.Sum256(b)
+	out, _ := json.Marshal(map[string]any{"accountNo": head.AccountNo, "documentType": head.DocumentType,
+		"bytes": len(b), "sha256": hex.EncodeToString(sum[:])})
+	return string(out)
 }
 
 func newID() string {

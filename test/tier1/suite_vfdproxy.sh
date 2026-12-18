@@ -28,6 +28,12 @@ declare -gA SVC_TARGET_OF=(
   [time_header_missing]='TestVfdProxy09_EveryAnswerCarriesTheRelaysClock'
   [unmarked_refusal]='TestVfdProxy02_AnUnsignedOrWronglySignedCallIsRefusedAndVFDNeverAsked'
   [opening_calls_blocked]='TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded'
-  [nin_logged]='TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded'
+  [nin_logged]='TestVfdProxy10_TheAccountOpeningCallsPassAndNeitherBVNNorNINIsRecorded|TestVfdProxy11_TheUpgradeAndFeeAccountCallsPassAndTheNINIsNotRecorded'
   [rotation_off]='TestVfdProxy08_ThePreviousKeyIsAcceptedDuringARotation'
+  [kyc_calls_blocked]='TestVfdProxy11_TheUpgradeAndFeeAccountCallsPassAndTheNINIsNotRecorded|TestVfdProxy12_ADocumentGoesWholeToTheKYCServiceAndIsNeverRecorded'
+  [kyc_to_wallet]='TestVfdProxy12_ADocumentGoesWholeToTheKYCServiceAndIsNeverRecorded|TestVfdProxy13_TheKYCAddressIsFoundAndAnOversizeBodyIsRefusedWhole'
+  [kyc_cap_small]='TestVfdProxy12_ADocumentGoesWholeToTheKYCServiceAndIsNeverRecorded'
+  [cut_passed]='TestVfdProxy13_TheKYCAddressIsFoundAndAnOversizeBodyIsRefusedWhole'
+  [kyc_body_logged]='TestVfdProxy12_ADocumentGoesWholeToTheKYCServiceAndIsNeverRecorded'
+  [kyc_address_wrong]='TestVfdProxy13_TheKYCAddressIsFoundAndAnOversizeBodyIsRefusedWhole'
 )

@@ -13,7 +13,9 @@ b = body.index('\n}\n', a) + 3
 body = body[:a] + body[b:]
 for old, new in [('relay', 'refRelay'), ('entry', 'refEntry'), ('allowed', 'refAllowed'), ('bodyCap', 'refBodyCap'),
                  ('redactBVN', 'refRedactBVN'), ('scrub', 'refScrub'), ('redactQuery', 'refRedactQuery'), ('newID', 'refNewID'),
-                 ('bvnKey', 'refBvnKey'), ('clean', 'refClean'), ('bvnInText', 'refBvnInText'), ('redacted', 'refRedacted')]:
+                 ('bvnKey', 'refBvnKey'), ('clean', 'refClean'), ('bvnInText', 'refBvnInText'), ('redacted', 'refRedacted'),
+                 ('kycPaths', 'refKycPaths'), ('kycBodyCap', 'refKycBodyCap'), ('walletBase', 'refWalletBase'),
+                 ('KYCUpstreamFor', 'refKYCUpstreamFor'), ('kycSummary', 'refKycSummary')]:
     # never inside the text the relay writes: "[redacted]" stays as it is
     body = re.sub(r'(?<!\[)\b' + old + r'\b(?!\])', new, body)
 body = body.replace('func New(cfg Config) (http.Handler, error) {', 'func newRefProxyWith(cfg vfdproxy.Config, brk string) (http.Handler, error) {')
@@ -76,6 +78,24 @@ BREAKS = [
 			break
 		}
 		if vfdsign.Verify('''),
+ ('kyc_calls_blocked', '''p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path]''', '''p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path] || p.brk == "kyc_calls_blocked" && refNotice[r.Method+" "+path]'''),
+ ('kyc_to_wallet', '''	if refKycPaths[path] {
+		if base = p.cfg.KYC; base == "" {''', '''	if refKycPaths[path] && p.brk != "kyc_to_wallet" {
+		if base = p.cfg.KYC; base == "" {'''),
+ ('kyc_cap_small', '''	if refKycPaths[path] {
+		limit = refKycBodyCap''', '''	if refKycPaths[path] && p.brk != "kyc_cap_small" {
+		limit = refKycBodyCap'''),
+ ('cut_passed', '''	if int64(len(body)) > limit {''', '''	if p.brk == "cut_passed" && int64(len(body)) > limit {
+		body = body[:limit]
+	}
+	if int64(len(body)) > limit {'''),
+ ('kyc_body_logged', '''	if refKycPaths[e.Path] {
+		e.Request = refKycSummary(req)''', '''	if refKycPaths[e.Path] && p.brk != "kyc_body_logged" {
+		e.Request = refKycSummary(req)'''),
+ ('kyc_address_wrong', '''	return refWalletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v2/kyc")''', '''	if os.Getenv("ARGON_TEST_PROXY_FAKE") == "kyc_address_wrong" {
+		return refWalletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v1/kyc")
+	}
+	return refWalletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v2/kyc")'''),
 ]
 for name, o, n in BREAKS:
     assert body.count(o) == 1, (name, body.count(o), o[:70])
@@ -90,6 +110,9 @@ var refOpening = map[string]bool{"POST /client/tiers/corporate": true, "POST /cl
 var refBvnOnlyText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
 
 func refRedactBVNOnly(b []byte) []byte { return refBvnOnlyText.ReplaceAll(b, []byte(`"$1":"[redacted]"`)) }
+
+// refNotice: the three calls approved for VFD's KYC notice, for kyc_calls_blocked.
+var refNotice = map[string]bool{"POST /virtualaccount": true, "POST /client/update": true, "POST /bulk-upload/kyc-bundle": true}
 '''
 
 hdr = '''//go:build tier1
@@ -113,12 +136,19 @@ hdr = '''//go:build tier1
 //	rotation_off            only the current key accepted, the previous refused mid-rotation
 //	opening_calls_blocked   the six account-opening calls (approved 2026-12-04) refused
 //	nin_logged              the record holds a NIN (only fields named for a BVN redacted)
+//	kyc_calls_blocked       the three calls for VFD's KYC notice refused
+//	kyc_to_wallet           a document sent to VFD's wallet service, not its KYC service
+//	kyc_cap_small           a document held to the 1 MB cap of the other calls
+//	cut_passed              a body over the cap passed on cut short
+//	kyc_body_logged         the record holds the document and its details
+//	kyc_address_wrong       the KYC address found from the wallet's is not VFD's
 package tier1
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -126,6 +156,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"

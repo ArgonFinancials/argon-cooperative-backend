@@ -39,6 +39,21 @@ server {
     client_max_body_size 1m;
     access_log /var/log/nginx/argon-vfd-proxy.access.log;
 
+    # A co-op's documents to VFD's KYC service (2026-12-18): this one path
+    # takes up to 17 MB (the relay's own cap is 16 MB); every other call 1 MB.
+    location = /bulk-upload/kyc-bundle {
+        client_max_body_size 17m;
+        proxy_pass http://127.0.0.1:8095;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_next_upstream off;
+        proxy_buffering off;
+        proxy_intercept_errors off;
+        proxy_read_timeout 55s;
+        proxy_send_timeout 30s;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8095;
         proxy_http_version 1.1;

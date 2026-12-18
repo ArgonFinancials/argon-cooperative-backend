@@ -65,7 +65,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("the record %s cannot be opened: %w", logPath, err)
 	}
 	defer f.Close()
-	h, err := vfdproxy.New(vfdproxy.Config{Upstream: os.Getenv("VFD_BASE_URL"), Token: os.Getenv("VFD_ACCESS_TOKEN"), Keys: keys, Log: f})
+	h, err := vfdproxy.New(vfdproxy.Config{Upstream: os.Getenv("VFD_BASE_URL"), KYC: os.Getenv("VFD_KYC_BASE_URL"), Token: os.Getenv("VFD_ACCESS_TOKEN"), Keys: keys, Log: f})
 	if err != nil {
 		return err
 	}

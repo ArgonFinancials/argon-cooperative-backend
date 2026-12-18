@@ -12,11 +12,30 @@
 #     itself through the ports it already holds (80 and 443): no certbot.
 #   - Nothing interpreted, retried or changed: no retries (Caddy retries only
 #     when told to), responses streamed back as they came, a 1 MB body
-#     limit, and 55 seconds for the relay's answer (it gives VFD 50; the
+#     limit (17 MB for the KYC upload alone), and 55 seconds for the relay's answer (it gives VFD 50; the
 #     cooperative waits 60).
 
 @RELAY_DOMAIN@:@RELAY_PORT@ {
 	@coop remote_ip @COOP_ADDR@
+	# A co-op's documents to VFD's KYC service (2026-12-18): this one path
+	# takes up to 17 MB (the relay's own cap is 16 MB); every other call 1 MB.
+	@kyc {
+		remote_ip @COOP_ADDR@
+		path /bulk-upload/kyc-bundle
+	}
+	handle @kyc {
+		request_body {
+			max_size 17MB
+		}
+		reverse_proxy 127.0.0.1:8095 {
+			flush_interval -1
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 55s
+				write_timeout 30s
+			}
+		}
+	}
 	handle @coop {
 		request_body {
 			max_size 1MB

@@ -19,12 +19,19 @@
 //	rotation_off            only the current key accepted, the previous refused mid-rotation
 //	opening_calls_blocked   the six account-opening calls (approved 2026-12-04) refused
 //	nin_logged              the record holds a NIN (only fields named for a BVN redacted)
+//	kyc_calls_blocked       the three calls for VFD's KYC notice refused
+//	kyc_to_wallet           a document sent to VFD's wallet service, not its KYC service
+//	kyc_cap_small           a document held to the 1 MB cap of the other calls
+//	cut_passed              a body over the cap passed on cut short
+//	kyc_body_logged         the record holds the document and its details
+//	kyc_address_wrong       the KYC address found from the wallet's is not VFD's
 package tier1
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +39,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,10 +65,40 @@ var refAllowed = map[string]bool{
 	"POST /client/individual":      true, // another account for VFD's existing client (code 929)
 	"GET /bvn-consent":             true, // VFD's BVN consent link
 	"POST /client/release":         true, // lift the hold once consent is given
+	// VFD's KYC notice (approved 2026-12-16 and 2026-12-18):
+	"POST /virtualaccount":         true, // an Own bank co-op's fee account
+	"POST /client/update":          true, // a member's tier upgrade (NIN for tier 2)
+	"POST /bulk-upload/kyc-bundle": true, // a co-op's documents, to VFD's KYC service (refKycPaths)
 }
+
+// refKycPaths: the calls that go to VFD's KYC service, not its wallet service.
+// Their bodies carry whole documents (base64), so they may be larger, and
+// the record keeps only what they were, never their contents.
+var refKycPaths = map[string]bool{"/bulk-upload/kyc-bundle": true}
 
 // refBodyCap: the most of a request or an answer read (VFD's are a few hundred bytes).
 const refBodyCap = 1 << 20
+
+// refKycBodyCap: the most of a KYC upload read. A co-op's document is at most
+// 700 KB (0078), about 930 KB in base64; a call carries one document type,
+// a list of signatories' IDs at most: 16 MB is far above any of them.
+const refKycBodyCap = 16 << 20
+
+// refWalletBase: VFD's wallet service path, which its KYC service sits beside.
+var refWalletBase = regexp.MustCompile(`/vtech-wallet/api/v[0-9]+/wallet2$`)
+
+// refKYCUpstreamFor: VFD's KYC service on the same host as its wallet service
+// (https://…/vtech-wallet/api/v2/wallet2 → https://…/vtech-kyc/api/v2/kyc),
+// or "" for a base URL that is not shaped like VFD's.
+func refKYCUpstreamFor(wallet string) string {
+	if !refWalletBase.MatchString(wallet) {
+		return ""
+	}
+	if os.Getenv("ARGON_TEST_PROXY_FAKE") == "kyc_address_wrong" {
+		return refWalletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v1/kyc")
+	}
+	return refWalletBase.ReplaceAllString(wallet, "/vtech-kyc/api/v2/kyc")
+}
 
 
 type refRelay struct {
@@ -88,6 +126,12 @@ func newRefProxyWith(cfg vfdproxy.Config, brk string) (http.Handler, error) {
 		if len(k) < 32 {
 			return nil, errors.New("vfdproxy: every signing key is 32 bytes or more")
 		}
+	}
+	if cfg.KYC == "" {
+		cfg.KYC = refKYCUpstreamFor(cfg.Upstream)
+	}
+	if cfg.KYC != "" && !strings.HasPrefix(cfg.KYC, "https://") && !strings.HasPrefix(cfg.KYC, "http://127.0.0.1") {
+		return nil, errors.New("vfdproxy: VFD's KYC URL must be https")
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 50 * time.Second
@@ -125,13 +169,25 @@ func (p *refRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.brk != "time_header_missing" {
 		w.Header().Set(vfdsign.HeaderProxyTime, strconv.FormatInt(start.Unix(), 10))
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, refBodyCap))
+	path, query := r.URL.EscapedPath(), r.URL.RawQuery
+	limit := int64(refBodyCap)
+	if refKycPaths[path] && p.brk != "kyc_cap_small" {
+		limit = refKycBodyCap
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		p.refuse(w, r, nil, start, id, http.StatusBadRequest, "unreadable", "the request could not be read")
 		return
 	}
-	path, query := r.URL.EscapedPath(), r.URL.RawQuery
-	if (!refAllowed[r.Method+" "+path] || p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path]) && p.brk != "any_path" {
+	if p.brk == "cut_passed" && int64(len(body)) > limit {
+		body = body[:limit]
+	}
+	if int64(len(body)) > limit {
+		// Never a cut body passed on: VFD would read part of a document as all of it.
+		p.refuse(w, r, nil, start, id, http.StatusRequestEntityTooLarge, "too_large", "the request is larger than this refRelay passes")
+		return
+	}
+	if (!refAllowed[r.Method+" "+path] || p.brk == "opening_calls_blocked" && refOpening[r.Method+" "+path] || p.brk == "kyc_calls_blocked" && refNotice[r.Method+" "+path]) && p.brk != "any_path" {
 		p.refuse(w, r, body, start, id, http.StatusForbidden, "not_allowed", "this refRelay passes the cooperative's approved VFD calls and nothing else")
 		return
 	}
@@ -165,7 +221,14 @@ func (p *refRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Forward it, once.
-	u := strings.TrimRight(p.cfg.Upstream, "/") + path
+	base := p.cfg.Upstream
+	if refKycPaths[path] && p.brk != "kyc_to_wallet" {
+		if base = p.cfg.KYC; base == "" {
+			p.refuse(w, r, body, start, id, http.StatusServiceUnavailable, "kyc_unconfigured", "this refRelay does not know VFD's KYC address")
+			return
+		}
+	}
+	u := strings.TrimRight(base, "/") + path
 	if query != "" {
 		u += "?" + query
 	}
@@ -262,6 +325,9 @@ func (p *refRelay) record(r *http.Request, req []byte, start time.Time, id strin
 	}
 	if p.brk == "token_logged" {
 		e.Request += " AccessToken=" + p.cfg.Token
+	}
+	if refKycPaths[e.Path] && p.brk != "kyc_body_logged" {
+		e.Request = refKycSummary(req)
 	}
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -366,6 +432,22 @@ func refRedactQuery(raw string) string {
 	return strings.Join(parts, "&")
 }
 
+// refKycSummary: what a KYC upload was, never what it held. A document is a
+// person's ID or a co-op's papers, and its fields are names, addresses and
+// dates of birth: the record keeps the account, the document type, the size
+// and a SHA-256 of the body (to match it with what the cooperative sent).
+func refKycSummary(b []byte) string {
+	var head struct {
+		AccountNo    any `json:"accountNo"`
+		DocumentType any `json:"documentType"`
+	}
+	json.Unmarshal(b, &head)
+	sum := sha256.Sum256(b)
+	out, _ := json.Marshal(map[string]any{"accountNo": head.AccountNo, "documentType": head.DocumentType,
+		"bytes": len(b), "sha256": hex.EncodeToString(sum[:])})
+	return string(out)
+}
+
 func refNewID() string {
 	b := make([]byte, 8)
 	rand.Read(b)
@@ -380,3 +462,6 @@ var refOpening = map[string]bool{"POST /client/tiers/corporate": true, "POST /cl
 var refBvnOnlyText = regexp.MustCompile(`(?i)"([^"\\]*bvn[^"\\]*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9][0-9.eE+-]*)`)
 
 func refRedactBVNOnly(b []byte) []byte { return refBvnOnlyText.ReplaceAll(b, []byte(`"$1":"[redacted]"`)) }
+
+// refNotice: the three calls approved for VFD's KYC notice, for kyc_calls_blocked.
+var refNotice = map[string]bool{"POST /virtualaccount": true, "POST /client/update": true, "POST /bulk-upload/kyc-bundle": true}
