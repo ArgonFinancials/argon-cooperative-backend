@@ -507,3 +507,46 @@ func (c *client) OpenAnother(ctx context.Context, previous string) (Opened, erro
 	c.log.InfoContext(ctx, "vfd open another account", "outcome", out.Outcome, "code", out.Code, "account_last4", last4(out.AccountNo))
 	return out, nil
 }
+
+// upgraded: accepted only on VFD's 00 with currentTier 2 or more. A success
+// that names no tier, or a lower one, is unknown: the member's tier is VFD's
+// word, never assumed.
+func upgraded(a answer) Upgraded {
+	if a.outcome != "" {
+		return Upgraded{Outcome: a.outcome}
+	}
+	e, ok := read(a)
+	if !ok {
+		return Upgraded{Outcome: Unknown, Code: fmt.Sprintf("http_%d", a.status)}
+	}
+	if a.status >= 400 || e.Status != "00" {
+		return Upgraded{Outcome: Refused, Code: e.Status, Message: e.Message}
+	}
+	var d struct {
+		CurrentTier json.RawMessage `json:"currentTier"`
+	}
+	if len(e.Data) > 0 {
+		_ = json.Unmarshal(e.Data, &d)
+	}
+	tier := 0
+	var s string
+	if json.Unmarshal(d.CurrentTier, &s) == nil {
+		tier, _ = strconv.Atoi(strings.TrimSpace(s))
+	} else {
+		var n int
+		if json.Unmarshal(d.CurrentTier, &n) == nil {
+			tier = n
+		}
+	}
+	if tier < 2 || tier > 3 {
+		return Upgraded{Outcome: Unknown, Code: e.Status, Message: "VFD answered success without naming tier 2 or 3: no upgrade is recorded"}
+	}
+	return Upgraded{Outcome: Accepted, Code: e.Status, Message: e.Message, Tier: tier}
+}
+
+func (c *client) Upgrade(ctx context.Context, accountNo, nin string) (Upgraded, error) {
+	a := c.call(ctx, "upgrade account", http.MethodPost, "/client/update", nil, map[string]string{"accountNo": accountNo, "nin": nin})
+	out := upgraded(a)
+	c.log.InfoContext(ctx, "vfd upgrade account", "outcome", out.Outcome, "code", out.Code, "tier", out.Tier, "account_last4", last4(accountNo))
+	return out, nil
+}

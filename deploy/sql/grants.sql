@@ -535,6 +535,22 @@ BEGIN
   END IF;
 END $$;
 
+-- 0080: A MEMBER MOVES THEIR OWN VFD ACCOUNT TO TIER 2 WITH THEIR NIN. The
+-- app records the request (sealed for the worker, never readable by the app);
+-- the wallet worker records VFD's answer. Neither edits a row.
+DO $$
+BEGIN
+  IF to_regclass('public.tier_upgrades') IS NOT NULL THEN
+    GRANT SELECT (id, member_id, society_id, vfd_account_id, requested_by_act, nin_last4, requested_at) ON tier_upgrades TO argon_app;
+    GRANT INSERT (id, member_id, requested_by_act, nin_last4, sealed) ON tier_upgrades TO argon_app;
+    GRANT SELECT ON member_tier_upgrades TO argon_app;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'argon_wallet') THEN
+      GRANT SELECT ON tier_upgrades, tier_upgrade_outcomes, member_tier_upgrades TO argon_wallet;
+      GRANT INSERT (upgrade_id, result, tier, vfd_code, detail, nin_hash) ON tier_upgrade_outcomes TO argon_wallet;
+    END IF;
+  END IF;
+END $$;
+
 -- 0057: A PERSON REVOKES ONE OF THEIR OWN DEVICES. The app records the act
 -- naming the device; the act's own effect (SECURITY DEFINER) revokes it and
 -- ends its sessions: the app still writes no device and no session itself.

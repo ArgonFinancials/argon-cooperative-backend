@@ -77,6 +77,9 @@ type Round struct {
 	// Opened: members' own accounts opened (0055); OpenRefused: requests
 	// answered without one (refused, failed).
 	Opened, OpenRefused int
+	// Upgraded: members' own accounts moved to tier 2 (0080); UpgradeRefused:
+	// requests answered without it (refused, failed).
+	Upgraded, UpgradeRefused int
 	// Told: members told of their money by SMS (0058); Untold: notices
 	// recorded without an accepted SMS (no phone, no sender, too late, refused).
 	Told, Untold int
@@ -113,7 +116,8 @@ type Config struct {
 	// Society: one society's holds and transfers only; empty, every society.
 	// Production runs one worker for all; the tests run one per world.
 	Society string
-	// Opener: opens a member's sealed BVN (0055). nil: no account is opened.
+	// Opener: opens a member's sealed BVN (0055) and NIN (0080). nil: no
+	// account is opened or upgraded.
 	Opener *seal.Opener
 	// SMS: tells members of their money (0058). nil: every notice is
 	// recorded no_sender.
@@ -167,6 +171,9 @@ func (w *worker) Tick(ctx context.Context) (Round, error) {
 		return r, err
 	}
 	if err := w.openAccounts(ctx, &r); err != nil {
+		return r, err
+	}
+	if err := w.upgradeTiers(ctx, &r); err != nil {
 		return r, err
 	}
 	if err := w.recordLost(ctx); err != nil {

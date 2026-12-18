@@ -183,6 +183,7 @@ const (
 	ActProjectPayee          ActKind = "project_payee"               // 0067: an officer naming a project's supplier account
 	ActProjectPayoutRequest  ActKind = "project_payout_request"      // 0067: an officer asking for a project's payout
 	ActRuleChangeProposal    ActKind = "rule_change_proposal"        // 0068: an executive proposing a change to the society's rules
+	ActMemberTierUpgrade     ActKind = "member_tier_upgrade"         // 0080: a member moving their own VFD account to tier 2 with their NIN
 )
 
 // ActKinds is every kind a proof can be minted for: credential_acts.kind.
@@ -198,7 +199,7 @@ var ActKinds = []ActKind{ActLedgerBatch, ActPinChange, ActMemberReset, ActPhoneC
 	ActEnrolmentIssue, ActMemberRegister, ActPaymentResolution, ActMemberEmail, ActMemberStatus,
 	ActMemberBankAccount, ActBankNameConfirmation, ActDisputeCorrection, ActDisputeDecision, ActEntryCorrection, ActEntryDecision, ActPeriodClose, ActPeriodCloseDecision,
 	ActStaffAssignment, ActStaffUnassignment, ActSocietyFounding, ActFoundingOfficer, ActSocietySetting, ActMemberVfdAccount, ActDeviceRevocation,
-	ActLoanApplication, ActLoanPrepayment, ActWalletWithdrawal, ActMonthlyTarget, ActContributionReminder, ActNextOfKin, ActProjectOpen, ActProjectCommitment, ActProjectPayee, ActProjectPayoutRequest, ActRuleChangeProposal}
+	ActLoanApplication, ActLoanPrepayment, ActWalletWithdrawal, ActMonthlyTarget, ActContributionReminder, ActNextOfKin, ActProjectOpen, ActProjectCommitment, ActProjectPayee, ActProjectPayoutRequest, ActRuleChangeProposal, ActMemberTierUpgrade}
 
 // Proof is a minted step-up. Its id is what the act names; it is spent by the
 // act, inside the act's own transaction, and by nothing else.

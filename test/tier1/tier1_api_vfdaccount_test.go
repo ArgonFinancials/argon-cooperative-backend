@@ -28,6 +28,11 @@ type vfdAccountOut struct {
 	State, BvnLast4, RequestedAt string
 	AccountNumber, BankName      *string
 	DecidedAt, Detail            *string
+	Tier                         *int
+	Upgrade                      *struct {
+		State, NinLast4, RequestedAt string
+		DecidedAt, Detail            *string
+	}
 }
 
 // vfdMember: an active member of the money world who can sign in.
@@ -215,5 +220,112 @@ func TestApiVfdAccount06_RefusedInWords(t *testing.T) {
 	wantProblem(t, w.vfdAsk(t, w.srv, user, mem, testBVN, "1990-04-12", ""), http.StatusConflict, "account_exists", "a member who already has an account")
 	if got := w.vfdAccount(t, user, mem); got.State != "opened" || got.AccountNumber == nil {
 		t.Fatalf("WRONG STATE — %+v; want opened, with the account recorded", got)
+	}
+}
+
+// ---- 0080: the member moves their account to tier 2 with their NIN ---------------
+
+const testNIN = "70123456789"
+
+func (w *mapi) upAsk(t *testing.T, srv *httptest.Server, as, member, nin, proof string) resp {
+	t.Helper()
+	if proof == "" {
+		proof = stepUp(t, as, "member_tier_upgrade")
+	}
+	on := *w
+	on.srv = srv
+	return on.call(t, http.MethodPost, as, "/members/"+member+"/vfd-account/upgrade", map[string]string{"nin": nin, "pinProofId": proof})
+}
+
+// upMember: an active member with their own VFD account, recorded.
+func upMember(t *testing.T, w *mapi) (user, member string) {
+	t.Helper()
+	user, member = vfdMember(t, w.mworld, "active")
+	fixture(t, memberAccount(w.c.s.id, member, vfdNumber(), fmt.Sprintf("C-%d", seq.Add(1))), "the member's own account")
+	return
+}
+
+func upgrades(t *testing.T, member string) int {
+	t.Helper()
+	var n int
+	fixture(t, db.QueryRow(bg(), `SELECT count(*) FROM tier_upgrades WHERE member_id = $1`, member).Scan(&n), "the member's upgrades")
+	return n
+}
+
+func upgradeID(t *testing.T, member string) string {
+	t.Helper()
+	var id string
+	fixture(t, db.QueryRow(bg(), `SELECT id::text FROM tier_upgrades WHERE member_id = $1 ORDER BY requested_at DESC LIMIT 1`, member).Scan(&id), "the member's upgrade")
+	return id
+}
+
+// The NIN goes in sealed for the wallet: only the wallet's key opens it, and
+// the answer and the record keep its last four only. The account reads tier 1
+// until VFD says otherwise.
+func TestApiVfdAccount07_TheNINIsSealedForTheWallet(t *testing.T) {
+	w := newMoneyAPI(t)
+	user, mem := upMember(t, w)
+	r := w.upAsk(t, w.srv, user, mem, testNIN, "")
+	if bytes.Contains(r.body, []byte(testNIN)) {
+		t.Fatalf("TOLD — the answer gives the whole NIN back: %s", r.body)
+	}
+	out := vfdFrom(t, r, http.StatusAccepted, "the member asking to move to tier 2")
+	if out.State != "opened" || out.Tier == nil || *out.Tier != 1 || out.Upgrade == nil || out.Upgrade.State != "asking" || out.Upgrade.NinLast4 != "6789" {
+		t.Fatalf("WRONG ANSWER — %+v; want opened, tier 1, the upgrade asking with last four 6789", out)
+	}
+	var sealed []byte
+	fixture(t, db.QueryRow(bg(), `SELECT sealed FROM tier_upgrades WHERE id = $1`, upgradeID(t, mem)).Scan(&sealed), "the sealed copy")
+	if bytes.Contains(sealed, []byte(testNIN)) {
+		t.Fatalf("NOT SEALED — the NIN is readable in what was stored")
+	}
+	if nin, err := testOpener.OpenNIN(sealed); err != nil || nin != testNIN {
+		t.Fatalf("NOT SEALED FOR THE WALLET — the wallet's key does not open it to the NIN given (%v)", err)
+	}
+}
+
+// Another member is told nothing; the shape is checked before the proof is spent.
+func TestApiVfdAccount08_TheUpgradeIsTheirOwnAndTheShapeFirst(t *testing.T) {
+	w := newMoneyAPI(t)
+	user, mem := upMember(t, w)
+	other, _ := vfdMember(t, w.mworld, "active")
+	if r := w.upAsk(t, w.srv, other, mem, testNIN, ""); r.status != http.StatusNotFound {
+		t.Fatalf("TOLD — another member asking to upgrade this member's account: %d %s; want 404", r.status, r.body)
+	}
+	if n := upgrades(t, mem); n != 0 {
+		t.Fatalf("RECORDED — %d upgrades asked by another member; want none", n)
+	}
+	proof := stepUp(t, user, "member_tier_upgrade")
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, "7012345678", proof), http.StatusUnprocessableEntity, "bad_nin", "a NIN of ten digits")
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, "7012345678x", proof), http.StatusUnprocessableEntity, "bad_nin", "a NIN with a letter")
+	vfdFrom(t, w.upAsk(t, w.srv, user, mem, testNIN, proof), http.StatusAccepted, "the same proof, once the NIN is right")
+}
+
+// Refused in words: no account yet, one waiting, already on tier 2, not
+// active. Once VFD upgrades it, the read says tier 2.
+func TestApiVfdAccount09_UpgradeRefusedInWordsAndTheTierIsVFDs(t *testing.T) {
+	w := newMoneyAPI(t)
+	user, mem := vfdMember(t, w.mworld, "active")
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, testNIN, ""), http.StatusConflict, "no_account", "a member with no account of their own")
+	user, mem = upMember(t, w)
+	vfdFrom(t, w.upAsk(t, w.srv, user, mem, testNIN, ""), http.StatusAccepted, "the first request")
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, testNIN, ""), http.StatusConflict, "upgrade_waiting", "a second request while the first waits")
+	fixture(t, walletUpgrades(upgradeID(t, mem), freshNIN()), "VFD's upgrade, recorded by the wallet")
+	got := w.vfdAccount(t, user, mem)
+	if got.Tier == nil || *got.Tier != 2 || got.Upgrade == nil || got.Upgrade.State != "upgraded" || got.Upgrade.DecidedAt == nil {
+		t.Fatalf("WRONG STATE — %+v; want tier 2, the upgrade upgraded, with when", got)
+	}
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, testNIN, ""), http.StatusConflict, "already_upgraded", "a member already on tier 2")
+	user, mem = upMember(t, w)
+	fixture(t, one(`UPDATE members SET status = 'suspended' WHERE id = $1`, mem), "the member suspended")
+	wantProblem(t, w.upAsk(t, w.srv, user, mem, testNIN, ""), http.StatusForbidden, "member_not_active", "a suspended member")
+}
+
+// A server without the key says so, and records nothing it could not seal.
+func TestApiVfdAccount10_NoKeyNoUpgrade(t *testing.T) {
+	w := newMoneyAPI(t)
+	user, mem := upMember(t, w)
+	wantProblem(t, w.upAsk(t, apiServerNoSeal(t), user, mem, testNIN, ""), http.StatusServiceUnavailable, "upgrade_unavailable", "a server with no seal key")
+	if n := upgrades(t, mem); n != 0 {
+		t.Fatalf("RECORDED — %d upgrades on a server with no key; want none", n)
 	}
 }

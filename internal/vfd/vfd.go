@@ -166,12 +166,22 @@ type Opened struct {
 	ClientID  string
 }
 
+// Upgraded: VFD's answer to a tier upgrade (POST /client/update, 0080).
+type Upgraded struct {
+	Outcome Outcome
+	Code    string
+	Message string
+	Tier    int // the tier VFD says the account is now on; 0 unless accepted
+}
+
 type Client interface {
 	NameEnquiry(ctx context.Context, accountNo, bank string) (Lookup, error)
 	Transfer(ctx context.Context, t Transfer) (Sent, error)
 	Requery(ctx context.Context, reference string) (Requeried, error)
 	OpenAccount(ctx context.Context, p Person) (Opened, error)
 	OpenAnother(ctx context.Context, previousAccountNo string) (Opened, error)
+	// Upgrade: POST /client/update, a member's account to tier 2 with their NIN (0080).
+	Upgrade(ctx context.Context, accountNo, nin string) (Upgraded, error)
 	// Pool: GET /account/enquiry.
 	Pool(ctx context.Context) (Pool, error)
 	// History: GET /account/transactions, one page (0, 1, ...), from..to.

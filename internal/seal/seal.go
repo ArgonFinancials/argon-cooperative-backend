@@ -142,3 +142,54 @@ func key(b64, name string) (*[32]byte, error) {
 	copy(k[:], raw)
 	return k, nil
 }
+
+// ---- 0080: a member's NIN, sealed for the worker the same way ----------------
+
+var ninShape = regexp.MustCompile(`^[0-9]{11}$`)
+
+// ValidNIN: eleven digits.
+func ValidNIN(s string) bool { return ninShape.MatchString(s) }
+
+// sealedNIN: what a NIN is sealed as. Its own field name, so a sealed NIN is
+// never read as a BVN's details (Open refuses it: no BVN), nor a BVN as a NIN.
+type sealedNIN struct {
+	NIN string `json:"nin"`
+}
+
+// SealNIN: the NIN, sealed to the worker.
+func (s Sealer) SealNIN(nin string) ([]byte, error) {
+	if s.pub == nil {
+		return nil, errors.New("seal: no public key")
+	}
+	if !ValidNIN(nin) {
+		return nil, errors.New("seal: a NIN is eleven digits")
+	}
+	msg, err := json.Marshal(sealedNIN{NIN: nin})
+	if err != nil {
+		return nil, err
+	}
+	return box.SealAnonymous(nil, msg, s.pub, rand.Reader)
+}
+
+// OpenNIN: the NIN, or an error if the copy was not sealed to this key, was
+// changed, or is not a sealed NIN.
+func (o Opener) OpenNIN(b []byte) (string, error) {
+	msg, ok := box.OpenAnonymous(nil, b, o.pub, o.priv)
+	if !ok {
+		return "", errors.New("seal: not sealed to this key, or changed")
+	}
+	var s sealedNIN
+	if err := json.Unmarshal(msg, &s); err != nil || !ValidNIN(s.NIN) {
+		return "", errors.New("seal: the sealed NIN is malformed")
+	}
+	return s.NIN, nil
+}
+
+// HashNIN: the NIN's keyed hash (32 bytes), in its own domain: a NIN and a BVN
+// with the same digits never share a hash.
+func (o Opener) HashNIN(nin string) []byte {
+	m := hmac.New(sha256.New, o.hashKey)
+	m.Write([]byte("nin:"))
+	m.Write([]byte(nin))
+	return m.Sum(nil)
+}

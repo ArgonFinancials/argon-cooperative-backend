@@ -123,6 +123,38 @@ components:
         requestedAt: { type: string, format: date-time }
         decidedAt: { type: string, format: date-time }
         detail: { type: string, description: "VFD's reason, when refused, needs_consent or failed." }
+        tier:
+          type: integer
+          enum: [1, 2, 3]
+          description: |
+            When opened: the account's VFD tier (0080). 1: BVN only, VFD's
+            ₦50,000 daily and single-transaction limit. 2: BVN and NIN, ₦200,000.
+            3: with a verified address, ₦5,000,000. Tier 2 and 3 are VFD's own
+            word on an upgrade; anything else reads 1.
+        upgrade: { $ref: "#/components/schemas/MemberTierUpgrade" }
+    MemberTierUpgrade:
+      type: object
+      required: [state, ninLast4, requestedAt]
+      description: The member's latest request to move their account up a tier (0080), if any.
+      properties:
+        state:
+          type: string
+          enum: [asking, upgraded, refused, failed]
+          description: |
+            asking: the wallet worker is asking VFD. upgraded: VFD moved the
+            account up (tier says to what). refused: VFD refused (detail says
+            why): ask again. failed: VFD's answer was unclear: ask again.
+        ninLast4: { type: string, pattern: "^[0-9]{4}$" }
+        requestedAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time }
+        detail: { type: string, description: "VFD's reason, when refused or failed." }
+    UpgradeMemberVfdAccount:
+      type: object
+      required: [nin, pinProofId]
+      additionalProperties: false
+      properties:
+        nin: { type: string, pattern: "^[0-9]{11}$", description: "Eleven digits. Sealed at once; never stored or logged whole." }
+        pinProofId: { type: string, format: uuid, description: "The member's own proof, minted for member_tier_upgrade." }
     Kobo:
       type: string
       pattern: '^-?[0-9]+$'
@@ -326,7 +358,8 @@ components:
         founding officer's code (one proof each); society_setting: staff
         setting a governance setting on the society's resolution. member_vfd_account
         (0055): a member asking for their own VFD account. device_revocation
-        (0057): a person revoking one of their own devices.
+        (0057): a person revoking one of their own devices. member_tier_upgrade
+        (0080): a member moving their own VFD account to tier 2 with their NIN.
       enum: [ledger_batch, pin_change, member_reset, phone_change, lock_release,
              signatory_reset_request, signatory_phone_request, signatory_approval,
              guarantee, guarantee_withdrawal, approval_signature, approval_rejection,
@@ -337,7 +370,7 @@ components:
              period_close, period_close_decision, staff_assignment, staff_unassignment,
              society_founding, founding_officer, society_setting, member_vfd_account, device_revocation,
              loan_application, loan_prepayment, wallet_withdrawal, monthly_target, contribution_reminder, next_of_kin,
-             project_open, project_commitment, project_payee, project_payout_request, rule_change_proposal]
+             project_open, project_commitment, project_payee, project_payout_request, rule_change_proposal, member_tier_upgrade]
 
     ProposePeriodClose:
       type: object
@@ -8034,7 +8067,8 @@ paths:
         alone can open them: this server keeps only the BVN's last four digits.
         The worker asks VFD and records the account; poll GET for the outcome.
         A refusal empties the sealed copy: to try again, type the BVN again.
-        Tier 1 (BVN and date of birth) has VFD's ₦30,000 limits; tier 2 comes later.
+        Tier 1 (BVN and date of birth) has VFD's ₦50,000 daily and
+        single-transaction limit; POST .../vfd-account/upgrade moves it to tier 2.
       security: [{ session: [] }]
       parameters:
         - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
@@ -8065,6 +8099,50 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
         "503":
           description: opening_unavailable (this server has no key to seal for the wallet worker).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  /members/{memberId}/vfd-account/upgrade:
+    post:
+      operationId: upgradeMemberVfdAccount
+      x-argon-built: true
+      summary: The member moves their own VFD account to tier 2 with their NIN
+      description: |
+        VFD's KYC notice (2026-12): tier 1 is BVN only, ₦50,000 a day; tier 2
+        is BVN and NIN, ₦200,000. The member, on their own step-up
+        (member_tier_upgrade), gives their NIN. It is sealed at once for the
+        wallet worker, which alone can open it: this server keeps only its
+        last four digits. The worker asks VFD (POST /client/update) and
+        records the answer; poll GET .../vfd-account for upgrade.state. A
+        refusal empties the sealed copy: to try again, type the NIN again.
+      security: [{ session: [] }]
+      parameters:
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpgradeMemberVfdAccount" }
+      responses:
+        "202":
+          description: Asked; the wallet worker asks VFD. upgrade.state "asking".
+          content: { application/json: { schema: { $ref: "#/components/schemas/MemberVfdAccount" } } }
+        "400":
+          description: bad_request (no body).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        '401': { description: "No valid session.", content: { application/json: { schema: { $ref: '#/components/schemas/Problem' } } } }
+        "403":
+          description: step_up_required (no valid proof for member_tier_upgrade, the caller's own, unspent); member_not_active.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "404":
+          description: Not the caller's own member record.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "409":
+          description: no_account (open their own account first); already_upgraded (on tier 2 already); upgrade_waiting (one is being asked for).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "422":
+          description: bad_nin (eleven digits).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+        "503":
+          description: upgrade_unavailable (this server has no key to seal for the wallet worker).
           content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
   /members/{memberId}/contribution-claims:
     post:

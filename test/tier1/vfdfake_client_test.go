@@ -38,6 +38,9 @@
 //	history_plus_space     history asked with its dates' space as + (VFD reads %20)
 //	history_utc            history asked in UTC, not VFD's own time (an hour of deposits unseen)
 //	history_page_ignored   history always asked for page 0 (the pages after the first never read)
+//	upgrade_tier_assumed   an upgrade's success taken as tier 2 when VFD named no tier (or tier 1)
+//	upgrade_any_status     an upgrade VFD refused taken as done
+//	upgrade_nin_logged     the NIN written to the log
 //	token_logged           the request logged with its headers: the token with it
 //	token_optional         a client built with no token
 //	enquiry_as_inter       name enquiry for VFD's own code asked as inter-bank
@@ -455,6 +458,55 @@ func (r *refVFD) OpenAnother(ctx context.Context, previous string) (vfd.Opened, 
 	out := r.opened(ctx, "open another account", a)
 	r.log.InfoContext(ctx, "vfd open another account", "outcome", out.Outcome, "code", out.Code, "account_last4", last4v(out.AccountNo))
 	return out, nil
+}
+
+func (r *refVFD) Upgrade(ctx context.Context, accountNo, nin string) (vfd.Upgraded, error) {
+	a := r.call(ctx, "upgrade account", http.MethodPost, "/client/update", nil, map[string]string{"accountNo": accountNo, "nin": nin})
+	out := r.upgraded(a)
+	if r.brk == "upgrade_nin_logged" {
+		r.log.InfoContext(ctx, "vfd upgrade account", "nin", nin)
+	}
+	r.log.InfoContext(ctx, "vfd upgrade account", "outcome", out.Outcome, "code", out.Code, "tier", out.Tier, "account_last4", last4v(accountNo))
+	return out, nil
+}
+
+func (r *refVFD) upgraded(a refAnswer) vfd.Upgraded {
+	if a.outcome != "" {
+		return vfd.Upgraded{Outcome: a.outcome}
+	}
+	e, ok := r.read(a)
+	if !ok {
+		return vfd.Upgraded{Outcome: vfd.Unknown, Code: fmt.Sprintf("http_%d", a.status)}
+	}
+	if (a.status >= 400 || e.Status != "00") && r.brk != "upgrade_any_status" {
+		return vfd.Upgraded{Outcome: vfd.Refused, Code: e.Status, Message: e.Message}
+	}
+	var d struct {
+		CurrentTier json.RawMessage `json:"currentTier"`
+	}
+	if len(e.Data) > 0 {
+		_ = json.Unmarshal(e.Data, &d)
+	}
+	tier := 0
+	var s string
+	if json.Unmarshal(d.CurrentTier, &s) == nil {
+		tier, _ = strconv.Atoi(strings.TrimSpace(s))
+	} else {
+		var n int
+		if json.Unmarshal(d.CurrentTier, &n) == nil {
+			tier = n
+		}
+	}
+	if r.brk == "upgrade_tier_assumed" && tier < 2 {
+		tier = 2
+	}
+	if r.brk == "upgrade_any_status" && tier < 2 {
+		tier = 2
+	}
+	if tier < 2 || tier > 3 {
+		return vfd.Upgraded{Outcome: vfd.Unknown, Code: e.Status, Message: "VFD answered success without naming tier 2 or 3: no upgrade is recorded"}
+	}
+	return vfd.Upgraded{Outcome: vfd.Accepted, Code: e.Status, Message: e.Message, Tier: tier}
 }
 
 func (r *refVFD) Pool(ctx context.Context) (vfd.Pool, error) {

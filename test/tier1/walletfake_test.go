@@ -29,7 +29,6 @@
 //	sweep_believed              a deposit in the history credited without VFD's requery
 //	rematch_skipped             claims a race missed never matched
 //	loans_never_collected       loan instalments due never taken from savings (0060)
-//	reminders_never_sent        no member short of the month's target reminded on the society's day (0077)
 //	banks_never_taken           VFD's list of banks never taken
 //	banks_taken_every_time      VFD's list taken on every tick, not once a day
 //	bank_unchecked              a member's bank details never checked with VFD (0040)
@@ -43,6 +42,11 @@
 //	open_unrecorded             an account VFD opened recorded without its outcome
 //	refusal_as_failed           VFD's refusal recorded as an unclear answer
 //	unclear_as_refused          an unclear answer recorded as VFD's refusal
+//	reminders_never_sent        no member short of the month's target reminded on the society's day (0077)
+//	upgrades_never              members' tier upgrades never asked of VFD (0080)
+//	upgrades_used_nin           a NIN that upgraded one member sent to VFD for another
+//	upgrade_unrecorded          an upgrade VFD made never recorded (asked again every tick)
+//	upgrade_refusal_as_failed   VFD's refusal of an upgrade recorded as an unclear answer
 //	notices_never_told          no member told of their money (0058)
 //	notices_told_twice          a notice sent again on every tick
 //	notices_unknown_retried     an unclear answer left unrecorded, so sent again
@@ -122,6 +126,9 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 	if err := w.openAccounts(ctx, &r); err != nil {
 		return r, err
 	}
+	if err := w.upgradeTiers(ctx, &r); err != nil {
+		return r, err
+	}
 	if err := w.recordLost(ctx); err != nil {
 		return r, err
 	}
@@ -151,7 +158,7 @@ func (w *refWallet) Tick(ctx context.Context) (wallet.Round, error) {
 		return r, fmt.Errorf("wallet: refunding projects past their deadline: %w", err)
 	}
 	// A society reminds, on its reminder day, every member short of the
-	// month's target (0077).
+	// month's target (0077): once a day, in the app's notifications.
 	if w.brk == "reminders_never_sent" {
 	} else if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_remind_due(nullif($1, '')::uuid)`, w.cfg.Society).Scan(&r.Reminded); err != nil {
 		return r, fmt.Errorf("wallet: reminding members short of the month's target: %w", err)
@@ -1115,4 +1122,104 @@ func refNaira(kobo int64) string {
 		b.WriteRune(c)
 	}
 	return fmt.Sprintf("NGN %s.%02d", b.String(), kobo%100)
+}
+
+
+type refUpgradeRow struct {
+	id, account string
+	sealed      []byte
+}
+
+// upgradeTiers: every waiting request with a sealed copy, oldest first.
+func (w *refWallet) upgradeTiers(ctx context.Context, r *wallet.Round) error {
+	if opener := w.cfg.Opener; opener == nil || w.brk == "upgrades_never" {
+		return nil // no key: nothing upgraded here
+	}
+	rows, err := w.cfg.DB.Query(ctx, `
+		SELECT u.id::text, v.account_number, u.sealed
+		  FROM tier_upgrades u JOIN vfd_accounts v ON v.id = u.vfd_account_id
+		 WHERE u.sealed IS NOT NULL
+		   AND NOT EXISTS (SELECT 1 FROM tier_upgrade_outcomes x WHERE x.upgrade_id = u.id)
+		   AND ($1 = '' OR u.society_id::text = $1)
+		 ORDER BY u.requested_at`, w.cfg.Society)
+	if err != nil {
+		return err
+	}
+	var todo []refUpgradeRow
+	for rows.Next() {
+		var u refUpgradeRow
+		if err := rows.Scan(&u.id, &u.account, &u.sealed); err != nil {
+			rows.Close()
+			return err
+		}
+		todo = append(todo, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range todo {
+		if err := w.upgradeOne(ctx, r, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *refWallet) upgradeOne(ctx context.Context, r *wallet.Round, u refUpgradeRow) error {
+	nin, err := w.cfg.Opener.OpenNIN(u.sealed)
+	if err != nil {
+		w.log.ErrorContext(ctx, "a member's sealed NIN cannot be opened with this worker's key: recorded failed; they ask again", "upgrade", u.id)
+		return w.upgradeSaid(ctx, r, u.id, "failed", "", "your NIN could not be read here: please enter it again")
+	}
+	hash := w.cfg.Opener.HashNIN(nin)
+	var ninUsed bool
+	if err := w.cfg.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tier_upgrade_outcomes WHERE result = 'upgraded' AND nin_hash = $1)`, hash).Scan(&ninUsed); err != nil {
+		return err
+	}
+	if ninUsed && w.brk != "upgrades_used_nin" {
+		return w.upgradeSaid(ctx, r, u.id, "refused", "nin_used", "this NIN has already upgraded another member's account on Argon")
+	}
+	ans, err := w.cfg.VFD.Upgrade(ctx, u.account, nin)
+	if err != nil {
+		return err
+	}
+	switch ans.Outcome {
+	case vfd.Accepted:
+		if w.brk == "upgrade_unrecorded" {
+			return nil
+		}
+		if _, err := w.cfg.DB.Exec(ctx, `INSERT INTO tier_upgrade_outcomes (upgrade_id, result, tier, vfd_code, nin_hash) VALUES ($1, 'upgraded', $2, $3, $4)`,
+			u.id, ans.Tier, refNzs(ans.Code), hash); err != nil {
+			return fmt.Errorf("wallet: recording the upgrade VFD made (upgrade %s): %w", u.id, err)
+		}
+		r.Upgraded++
+		w.log.InfoContext(ctx, "a member's account upgraded", "upgrade", u.id, "tier", ans.Tier)
+		return nil
+	case vfd.Refused:
+		if w.brk == "upgrade_refusal_as_failed" {
+			return w.upgradeSaid(ctx, r, u.id, "failed", ans.Code, "VFD did not give a clear answer")
+		}
+		return w.upgradeSaid(ctx, r, u.id, "refused", ans.Code, refUpgradeWords(ans.Code, ans.Message))
+	default:
+		return w.upgradeSaid(ctx, r, u.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")
+	}
+}
+
+func (w *refWallet) upgradeSaid(ctx context.Context, r *wallet.Round, upgrade, result, code, detail string) error {
+	if _, err := w.cfg.DB.Exec(ctx, `INSERT INTO tier_upgrade_outcomes (upgrade_id, result, vfd_code, detail) VALUES ($1, $2, $3, $4)`,
+		upgrade, result, refNzs(code), refSentence(detail)); err != nil {
+		return fmt.Errorf("wallet: recording an upgrade's outcome (%s): %w", upgrade, err)
+	}
+	r.UpgradeRefused++
+	w.log.InfoContext(ctx, "a member's account was not upgraded", "upgrade", upgrade, "result", result, "code", code)
+	return nil
+}
+
+// upgradeWords: VFD's refusals met, in the member's words.
+func refUpgradeWords(code, message string) string {
+	if code == "199" {
+		return "VFD could not upgrade your account: check the eleven digits of your NIN, and that it is in the same name as your BVN"
+	}
+	return refRefusalWords(code, message)
 }

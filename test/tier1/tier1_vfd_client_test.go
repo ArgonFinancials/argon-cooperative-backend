@@ -154,6 +154,14 @@ func vfdAnswerMode(w http.ResponseWriter, mode string) {
 		w.Write([]byte(`{"status":"00","message":"Successful Creation","data":{"accountNo":"` + vfdNumber() + `","clientId":"C-901"}}`))
 	case "open_103":
 		w.Write([]byte(`{"status":"103","message":"Date of birth mismatch","data":{}}`))
+	case "upgrade_ok": // 0080: VFD's documented answer
+		w.Write([]byte(`{"status":"00","message":"Account upgraded successfully","data":{"firstname":"FOLAKE","middlename":"","lastname":"ADEBAYO","currentTier":"2","ninVerification":"Successful"}}`))
+	case "upgrade_no_tier":
+		w.Write([]byte(`{"status":"00","message":"Account upgraded successfully","data":{"ninVerification":"Successful"}}`))
+	case "upgrade_199":
+		w.Write([]byte(`{"status":"199","message":"Unable to upgrade account"}`))
+	case "upgrade_tier_1":
+		w.Write([]byte(`{"status":"00","message":"Account upgraded successfully","data":{"currentTier":"1"}}`))
 	case "open_another_ok":
 		w.Write([]byte(`{"status":"00","message":"Successful","data":{"accountNo":"1009990001","clientId":"C-900"}}`))
 	case "":
@@ -733,5 +741,36 @@ func TestVfdClient27_TheBankListIsVFDsOnlyOnZeroZero(t *testing.T) {
 	l, err = vfdClientFor(t, srv2.srv.URL, &logs).Banks(context.Background())
 	if err != nil || l.Outcome != vfd.Refused || len(l.Banks) != 0 {
 		t.Fatalf("TAKEN — a list under status 99 reads %+v (%v); want refused, no banks", l, err)
+	}
+}
+
+// A TIER UPGRADE (0080, POST /client/update): the member's account number and
+// NIN sent as VFD documents them; accepted only on VFD's 00 naming tier 2 or
+// 3; a success that names no tier, or tier 1, is unknown, never assumed; a
+// refusal is VFD's code and message; the NIN is never logged.
+func TestVfdClient28_AnUpgradeIsTheTierVFDNames(t *testing.T) {
+	const nin = "70123456789"
+	f := newFakeVFD(t, map[string]string{"/client/update": "upgrade_ok"})
+	var logs bytes.Buffer
+	got, err := vfdClientFor(t, f.srv.URL, &logs).Upgrade(context.Background(), memberAcct, nin)
+	if err != nil || got.Outcome != vfd.Accepted || got.Tier != 2 || got.Code != "00" {
+		t.Fatalf("WRONG — VFD upgraded the account: %+v, %v; want accepted, tier 2", got, err)
+	}
+	b := vfdOnlyCall(t, f, "/client/update").Body
+	if vfdStr(b, "accountNo") != memberAcct || vfdStr(b, "nin") != nin {
+		t.Fatalf("WRONG REQUEST — accountNo %q, nin %q; want the member's account and their NIN", vfdStr(b, "accountNo"), vfdStr(b, "nin"))
+	}
+	if strings.Contains(logs.String(), nin) {
+		t.Fatalf("NIN LOGGED — the client's log holds the NIN")
+	}
+	for mode, want := range map[string]vfd.Outcome{"upgrade_no_tier": vfd.Unknown, "upgrade_tier_1": vfd.Unknown, "upgrade_199": vfd.Refused} {
+		f := newFakeVFD(t, map[string]string{"/client/update": mode})
+		got, err := vfdClientFor(t, f.srv.URL, &logs).Upgrade(context.Background(), memberAcct, nin)
+		if err != nil || got.Outcome != want || got.Tier != 0 {
+			t.Fatalf("WRONG — %s: %+v, %v; want %s and no tier (a tier is VFD's word, never assumed)", mode, got, err, want)
+		}
+		if mode == "upgrade_199" && (got.Code != "199" || got.Message != "Unable to upgrade account") {
+			t.Fatalf("WRONG — VFD's refusal read as %+v; want its code and message", got)
+		}
 	}
 }

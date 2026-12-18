@@ -30,7 +30,11 @@ for old, new in [('openingRow', 'refOpeningRow'), ('splitName(', 'refSplitName('
 o_notices = body('internal/wallet/notices.go')
 for old, new in [('moneyNotice', 'refMoneyNotice'), ('moneyText(', 'refMoneyText('), ('naira(', 'refNaira('), ('nzs(', 'refNzs(')]:
     o_notices = o_notices.replace(old, new)
-src = w + '\n' + f + '\n' + o_open + '\n' + o_notices
+o_up = body('internal/wallet/upgrade.go')
+for old, new in [('upgradeRow', 'refUpgradeRow'), ('upgradeWords(', 'refUpgradeWords('), ('nzs(', 'refNzs('),
+                 ('refusalWords(', 'refRefusalWords('), ('sentence(', 'refSentence(')]:
+    o_up = o_up.replace(old, new)
+src = w + '\n' + f + '\n' + o_open + '\n' + o_notices + '\n' + o_up
 src = src.replace('(w *worker)', '(w *refWallet)')
 src = re.sub(r'\bRound\b', 'wallet.Round', src)
 src = re.sub(r'\binflowNote\b', 'refInflowNote', src)
@@ -189,6 +193,21 @@ BREAKS = [
  ('unclear_as_refused',
   '\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}',
   '\t\tif w.brk == "unclear_as_refused" {\n\t\t\treturn w.said(ctx, r, o.id, "refused", ans.Code, "VFD refused")\n\t\t}\n\t\treturn w.said(ctx, r, o.id, "failed", ans.Code, "VFD did not give a clear answer: please try again")\n\t}'),
+ ('reminders_never_sent',
+  '\tif err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_remind_due(nullif($1, \'\')::uuid)`, w.cfg.Society).Scan(&r.Reminded); err != nil {',
+  '\tif w.brk == "reminders_never_sent" {\n\t} else if err := w.cfg.DB.QueryRow(ctx, `SELECT contribution_remind_due(nullif($1, \'\')::uuid)`, w.cfg.Society).Scan(&r.Reminded); err != nil {'),
+ ('upgrades_never',
+  '\tif opener := w.cfg.Opener; opener == nil {',
+  '\tif opener := w.cfg.Opener; opener == nil || w.brk == "upgrades_never" {'),
+ ('upgrades_used_nin',
+  '\tif ninUsed {',
+  '\tif ninUsed && w.brk != "upgrades_used_nin" {'),
+ ('upgrade_unrecorded',
+  '\t\tif _, err := w.cfg.DB.Exec(ctx, `INSERT INTO tier_upgrade_outcomes (upgrade_id, result, tier, vfd_code, nin_hash)',
+  '\t\tif w.brk == "upgrade_unrecorded" {\n\t\t\treturn nil\n\t\t}\n\t\tif _, err := w.cfg.DB.Exec(ctx, `INSERT INTO tier_upgrade_outcomes (upgrade_id, result, tier, vfd_code, nin_hash)'),
+ ('upgrade_refusal_as_failed',
+  '\t\treturn w.upgradeSaid(ctx, r, u.id, "refused", ans.Code, refUpgradeWords(ans.Code, ans.Message))',
+  '\t\tif w.brk == "upgrade_refusal_as_failed" {\n\t\t\treturn w.upgradeSaid(ctx, r, u.id, "failed", ans.Code, "VFD did not give a clear answer")\n\t\t}\n\t\treturn w.upgradeSaid(ctx, r, u.id, "refused", ans.Code, refUpgradeWords(ans.Code, ans.Message))'),
  ('notices_never_told', '\t// Last: the notices of whatever this tick paid or credited go out now.\n\treturn r, w.tellMoney(ctx, &r)',
   '\tif w.brk == "notices_never_told" {\n\t\treturn r, nil\n\t}\n\treturn r, w.tellMoney(ctx, &r)'),
  ('notices_told_twice', '\t\t WHERE NOT EXISTS (SELECT 1 FROM money_notice_sends x WHERE x.notice_id = n.id)\n',
@@ -271,6 +290,11 @@ hdr = '''//go:build tier1
 //	open_unrecorded             an account VFD opened recorded without its outcome
 //	refusal_as_failed           VFD's refusal recorded as an unclear answer
 //	unclear_as_refused          an unclear answer recorded as VFD's refusal
+//	reminders_never_sent        no member short of the month's target reminded on the society's day (0077)
+//	upgrades_never              members' tier upgrades never asked of VFD (0080)
+//	upgrades_used_nin           a NIN that upgraded one member sent to VFD for another
+//	upgrade_unrecorded          an upgrade VFD made never recorded (asked again every tick)
+//	upgrade_refusal_as_failed   VFD's refusal of an upgrade recorded as an unclear answer
 //	notices_never_told          no member told of their money (0058)
 //	notices_told_twice          a notice sent again on every tick
 //	notices_unknown_retried     an unclear answer left unrecorded, so sent again

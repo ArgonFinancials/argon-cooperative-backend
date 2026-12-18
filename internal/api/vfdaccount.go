@@ -109,6 +109,9 @@ func (s *server) memberVfdAccount(ctx context.Context, member string) (MemberVfd
 		} else if !errors.Is(e, pgx.ErrNoRows) {
 			return MemberVfdAccount{}, e
 		}
+		if err := s.withTier(ctx, member, &out); err != nil {
+			return MemberVfdAccount{}, err
+		}
 		return out, nil
 	case !errors.Is(err, pgx.ErrNoRows):
 		return MemberVfdAccount{}, err
@@ -130,3 +133,88 @@ func (s *server) memberVfdAccount(ctx context.Context, member string) (MemberVfd
 
 // strp: a pointer to s.
 func strp(s string) *string { return &s }
+
+// A MEMBER MOVES THEIR OWN VFD ACCOUNT TO TIER 2 WITH THEIR NIN (0080).
+//
+//	POST /members/{m}/vfd-account/upgrade: the member, on their own step-up
+//	(member_tier_upgrade), gives their NIN. It is sealed here for the wallet
+//	worker and recorded with its last four digits only; the worker asks VFD.
+//
+// The NIN is never logged and never stored whole.
+func (s *server) UpgradeMemberVfdAccount(ctx context.Context, req UpgradeMemberVfdAccountRequestObject) (UpgradeMemberVfdAccountResponseObject, error) {
+	member := req.MemberId.String()
+	mine, err := s.ownsMember(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	if !mine {
+		return UpgradeMemberVfdAccount404JSONResponse(notFound("member")), nil
+	}
+	b := req.Body
+	if b == nil {
+		return UpgradeMemberVfdAccount400JSONResponse{Code: "bad_request", Message: "a body is required"}, nil
+	}
+	if !seal.ValidNIN(b.Nin) {
+		return UpgradeMemberVfdAccount422JSONResponse{Code: "bad_nin", Message: "a NIN is eleven digits"}, nil
+	}
+	if s.sealer == nil {
+		return UpgradeMemberVfdAccount503JSONResponse{Code: "upgrade_unavailable", Message: "accounts cannot be upgraded from the app yet: please try again later"}, nil
+	}
+	sealed, err := s.sealer.SealNIN(b.Nin)
+	if err != nil {
+		return nil, errors.New("api: sealing the NIN failed") // never the error itself: it may name the input
+	}
+	err = s.onStepUp(ctx, string(auth.ActMemberTierUpgrade), b.PinProofId.String(), func(x pgx.Tx, act string) error {
+		_, err := x.Exec(ctx, `INSERT INTO tier_upgrades (member_id, requested_by_act, nin_last4, sealed) VALUES ($1, $2, $3, $4)`,
+			member, act, seal.Last4(b.Nin), sealed)
+		return err
+	})
+	if err != nil {
+		switch c := refusedBy(err); {
+		case stepUpRefused[c] || c == "upgrade_act" || c == "upgrade_by_member":
+			return UpgradeMemberVfdAccount403JSONResponse(stepUpProblem(string(auth.ActMemberTierUpgrade))), nil
+		case c == "upgrade_member_active":
+			return UpgradeMemberVfdAccount403JSONResponse(Problem{Code: "member_not_active", Message: dbMessage(err)}), nil
+		case c == "upgrade_no_account":
+			return UpgradeMemberVfdAccount409JSONResponse(Problem{Code: "no_account", Message: dbMessage(err)}), nil
+		case c == "upgrade_done":
+			return UpgradeMemberVfdAccount409JSONResponse(Problem{Code: "already_upgraded", Message: dbMessage(err)}), nil
+		case c == "upgrade_waiting":
+			return UpgradeMemberVfdAccount409JSONResponse(Problem{Code: "upgrade_waiting", Message: dbMessage(err)}), nil
+		}
+		return nil, err
+	}
+	out, err := s.memberVfdAccount(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	return UpgradeMemberVfdAccount202JSONResponse(out), nil
+}
+
+// withTier: the account's tier (VFD's word on its latest upgrade, else 1) and
+// the latest upgrade request, if any.
+func (s *server) withTier(ctx context.Context, member string, out *MemberVfdAccount) error {
+	tier := MemberVfdAccountTier(1)
+	var up MemberTierUpgrade
+	var state string
+	var t *int
+	err := s.db.QueryRow(ctx, `SELECT state, tier, nin_last4, requested_at, decided_at, detail FROM member_tier_upgrades
+		WHERE member_id = $1 ORDER BY requested_at DESC LIMIT 1`, member).Scan(&state, &t, &up.NinLast4, &up.RequestedAt, &up.DecidedAt, &up.Detail)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return err
+	default:
+		up.State = MemberTierUpgradeState(state)
+		out.Upgrade = &up
+	}
+	var best *int
+	if err := s.db.QueryRow(ctx, `SELECT max(tier) FROM member_tier_upgrades WHERE member_id = $1 AND state = 'upgraded'`, member).Scan(&best); err != nil {
+		return err
+	}
+	if best != nil {
+		tier = MemberVfdAccountTier(*best)
+	}
+	out.Tier = &tier
+	return nil
+}
